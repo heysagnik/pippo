@@ -13,7 +13,7 @@ export function Footer({ download, repo }: { download: string; repo: string }) {
         <div className="grid grid-cols-2 gap-x-6 gap-y-10 text-sm md:grid-cols-[2fr_1fr_1fr_1fr]">
           <div className="col-span-2 md:col-span-1">
             <a href="#top" aria-label="pippo home" className="inline-flex min-h-11 items-center gap-2">
-              <img src="/assets/pippo.svg" alt="" width={36} height={36} />
+              <img src="/assets/pippo-small.svg" alt="" width={36} height={36} />
               <img src="/assets/wordmark-light.svg" alt="" width={58} height={24} />
             </a>
             <p className="mt-3 max-w-[30ch] text-base leading-6 text-muted">Voice typing that stays on your computer. Windows now, macOS and Linux coming.</p>

@@ -14,6 +14,18 @@ priv fn main_fail(message: str) -> u8 needs { NativeHost } {
     1
 }
 
+/// Where pippo keeps its files. Packaged, Windows would hide new files under
+/// %LOCALAPPDATA%\pippo from Explorer, so they go in the package's own folder.
+priv fn main_folder(local: str) -> str needs { NativeHost } {
+    if NativeHost.packaged() == 0 {
+        return "$local\\pippo"
+    }
+    let buffer = Vec.filled<u8>(256, 0)
+    let len = NativeHost.package_family(mut buffer.items.slice_mut(0, 256)).to_u64()
+    let family = std.text.from_utf8_slice(buffer.view_of()[0..len]) ?? ""
+    "$local\\Packages\\$family\\LocalState\\pippo"
+}
+
 /// The text of the newest dictation kept.
 priv fn main_last(folder: str, settings: Settings) -> str needs { std.sys.Fs } {
     let entries = History.load("$folder/history.json", 0, settings.history).entries
@@ -118,7 +130,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs } {
         let .Some(local) = std.sys.Env.var("LOCALAPPDATA") else {
             return main_fail("LOCALAPPDATA is not set.")
         }
-        let folder = "$local\\pippo"
+        let folder = main_folder(local)
         if Tinyasr.version() != ASR_VERSION {
             return main_fail("tinyasr.lib does not match these bindings. Download pippo again.")
         }

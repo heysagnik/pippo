@@ -20,7 +20,7 @@ export function Nav({ download, repo }: { download: string; repo: string }) {
       className={`fixed inset-x-3 top-3 z-20 mx-auto flex items-center gap-1 rounded-2xl border py-1.5 pr-1.5 pl-3 transition-[max-width,background-color,border-color,box-shadow] duration-500 ease-[cubic-bezier(.2,.8,.2,1)] ${scrolled ? 'max-w-[640px] border-ink/10 bg-white/85 shadow-[0_12px_32px_-16px_rgb(17_17_17/.3)] backdrop-blur-md' : 'max-w-[1200px] border-transparent'}`}
     >
       <a href="#top" aria-label="pippo home" className="mr-auto flex min-h-11 items-center gap-2">
-        <img src="/assets/pippo.svg" alt="" width={32} height={32} />
+        <img src="/assets/pippo-small.svg" alt="" width={32} height={32} />
         <img src="/assets/wordmark-light.svg" alt="" width={58} height={24} />
       </a>
       <a href={repo} className={link}>GitHub</a>

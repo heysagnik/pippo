@@ -14,7 +14,6 @@ export const metadata: Metadata = {
   alternates: { canonical: '/' },
   openGraph: { type: 'website', siteName: 'pippo', title: TITLE, description: DESCRIPTION, url: '/', locale: 'en_US' },
   twitter: { card: 'summary_large_image', title: TITLE, description: DESCRIPTION },
-  icons: { icon: [{ url: '/assets/pippo.svg', type: 'image/svg+xml' }] },
 };
 
 export const viewport: Viewport = { themeColor: '#ffffff' };

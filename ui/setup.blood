@@ -117,7 +117,7 @@ pub fn ui_setup(m: UiModel, setup: UiSetup, t: UiTheme, mut v: ui.View<UiMsg>) {
     let (title, about) = ui_setup_words(m, setup)
     v.col("setup", ui.Box { h: .Fill }) { mut v =>
         v.col("head", ui.Box { h: .Fixed { pt: UI_SETUP_HEAD }, gap: UI_S, align: .Center, justify: .End, pad: ui.Insets.xy(t.pad(), 0.0) }) { mut v =>
-            v.row("mark", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: UI_S } }) { mut v => ui_mark(mut v, "icon", 56.0) }
+            v.row("mark", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: UI_S } }) { mut v => ui_mark(mut v, "icon", m.marks, 56.0) }
             ui_setup_line(mut v, "title-${setup.step}", title, ui_font(22.0, UI_FACE_MEDIUM, 28.0), t.text)
             ui_setup_line(mut v, "about-${setup.step}", about, ui_prose(), t.muted)
         }
@@ -130,7 +130,7 @@ pub fn ui_setup(m: UiModel, setup: UiSetup, t: UiTheme, mut v: ui.View<UiMsg>) {
                         ui_setup_line(mut v, "error", m.error, ui_prose(), t.danger)
                     }
                     match setup.step {
-                        .Welcome => ui_setup_welcome(t, mut v),
+                        .Welcome => ui_setup_welcome(m, t, mut v),
                         .Languages => ui_setup_pick(m, setup, t, mut v),
                         .Microphone => ui_setup_mic(m, t, mut v),
                         .TryIt => ui_setup_try(m, setup, t, mut v),
@@ -144,11 +144,16 @@ pub fn ui_setup(m: UiModel, setup: UiSetup, t: UiTheme, mut v: ui.View<UiMsg>) {
 
 priv fn ui_setup_words(m: UiModel, setup: UiSetup) -> (str, str) {
     match setup.step {
-        .Welcome => ("Talk, and pippo types", "Hold a key, speak, let go."),
-        .Languages => ("What do you speak?", "Pick every language you use."),
-        .Microphone => ("Check your microphone", "Say something. The bars should move."),
-        .TryIt => ("Try it", if m.settings.mode == .Tap || m.settings.mode == .DoubleTap { "Use your key, say a sentence, then tap again." } else { "Hold the key, say a sentence, let go." }),
+        .Welcome => ("Talk, and pippo types", "Voice typing that runs on your computer"),
+        .Languages => ("What do you speak?", "Pick every language you use"),
+        .Microphone => ("Check your microphone", "Say something and the bars should move"),
+        .TryIt => ("Try it", ui_setup_how(m)),
     }
+}
+
+/// How the key is used, in the mode chosen.
+priv fn ui_setup_how(m: UiModel) -> str {
+    if m.settings.mode == .Tap || m.settings.mode == .DoubleTap { "Use your key, speak, then tap again" } else { "Hold the key, speak, let go" }
 }
 
 /// A centred line that may wrap.
@@ -165,10 +170,10 @@ priv fn ui_setup_foot(m: UiModel, setup: UiSetup, t: UiTheme, mut v: ui.View<UiM
                 ui_button(mut v, "back", "Back", t, t.text, .SetupBack)
             }
         }
-        v.row("dots", ui.Box { gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+        v.row("dots", ui.Box { gap: UI_S, align: .Center, justify: .Center }) { mut v =>
             for at in 0u64..4 {
                 let here = ui.clamp01(v.spring("dot-$at", if at == number { 1.0 } else { 0.0 }, UI_SLIDING))
-                ui_box(mut v, "dot-$at", .Fixed { pt: 6.0 + 12.0 * here }, .Fixed { pt: 6.0 }, t.track.mix_srgb(t.accent, here), 3.0)
+                ui_box(mut v, "dot-$at", .Fixed { pt: 8.0 + 12.0 * here }, .Fixed { pt: 8.0 }, t.track.mix_srgb(t.text, here), 4.0)
             }
         }
         v.row("forward", ui.Box { w: .Fixed { pt: UI_SETUP_SIDE }, justify: .End }) { mut v =>
@@ -196,20 +201,23 @@ priv fn ui_setup_card(mut v: ui.View<UiMsg>, key: str, t: UiTheme, body: |mut ui
     v.col(key, ui.Box { style: card, pad: ui.Insets.xy(t.card_pad(), UI_XS) }) { mut v => body(mut v) }
 }
 
-priv fn ui_setup_welcome(t: UiTheme, mut v: ui.View<UiMsg>) {
+/// The key that does it all, then where the words go and where the speech stays.
+priv fn ui_setup_welcome(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    ui_setup_card(mut v, "key", t) { mut v =>
+        v.col("demo", ui.Box { gap: UI_M, align: .Center, pad: ui.Insets.xy(0.0, UI_L) }) { mut v =>
+            v.row("caps", ui.Box { justify: .Center }) { mut v => ui_keycaps(mut v, "keys", m.settings.shortcut.caps(), UI_CAPS_BIG, 0.0, t) }
+            ui_setup_line(mut v, "how", ui_setup_how(m), ui_small(), t.muted)
+        }
+    }
     let points: Vec<(UiIcon, str, str)> = [
-        (.Keyboard, "Works in any app", "The words appear wherever your cursor is."),
-        (.Check, "Stays on this computer", "Your speech is never sent anywhere."),
-        (.Microphone, "Ready in a minute", "Pick languages, check the mic, try it."),
+        (.Keyboard, "Works in any app", "Words appear where your cursor is"),
+        (.Check, "Stays on this computer", "Your speech is never sent anywhere"),
     ]
-    ui_setup_card(mut v, "points", t) { mut v =>
+    v.col("points", ui.Box { pad: ui.Insets.xy(t.card_pad(), 0.0) }) { mut v =>
         for at in 0..points.len() {
             let (icon, title, about) = points[at]
-            if at > 0 {
-                ui_hline(mut v, "rule-$at", t.line)
-            }
-            v.row("point-$at", ui.Box { gap: UI_M, align: .Center, pad: ui.Insets.xy(0.0, UI_ROW_PAD) }) { mut v =>
-                ui_icon(mut v, "icon", icon, t.accent)
+            v.row("point-$at", ui.Box { gap: UI_M, align: .Center, pad: ui.Insets.xy(0.0, UI_S) }) { mut v =>
+                ui_icon(mut v, "icon", icon, t.muted)
                 v.col("copy", ui.Box { gap: 2.0 }) { mut v =>
                     ui_text(mut v, "title", title, .Fill, ui_strong(), t.text)
                     ui_text(mut v, "about", about, .Fill, ui_prose(), t.muted)
@@ -295,7 +303,7 @@ priv fn ui_setup_mic(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
             let lit = (m.mic_level * UI_SETUP_BARS.to_f32() + 0.5).to_u64()
             for at in 0..UI_SETUP_BARS {
                 let tall = 16.0 + 48.0 * std.f32.sin(3.14159 * (at.to_f32() + 0.5) / UI_SETUP_BARS.to_f32())
-                ui_box(mut v, "bar-$at", .Fixed { pt: 6.0 }, .Fixed { pt: if at < lit { tall } else { 8.0 } }, if at < lit { t.accent } else { t.track }, 3.0)
+                ui_box(mut v, "bar-$at", .Fixed { pt: 4.0 }, .Fixed { pt: if at < lit { tall } else { 8.0 } }, if at < lit { t.accent } else { t.track }, 2.0)
             }
         }
         v.describe_label("Microphone level")
@@ -308,7 +316,7 @@ priv fn ui_setup_try(m: UiModel, setup: UiSetup, t: UiTheme, mut v: ui.View<UiMs
         ui_shortcut(mut v, .Dictation, m.settings.shortcut, "Dictation keys", UI_CAPS_BIG, m, t)
     }
     let changing = m.recording == .Some(.Dictation)
-    let hint = if !m.recorder_refusal.is_empty() { m.recorder_refusal.clone() } else if changing { "Press the new keys. Esc cancels." } else { "Click the key to change it" }
+    let hint = if !m.recorder_refusal.is_empty() { m.recorder_refusal.clone() } else if changing { "Press the new keys, or Esc to cancel" } else { "Click the key to change it" }
     ui_setup_line(mut v, "hint", hint, ui_small(), if m.recorder_refusal.is_empty() { t.faint } else { t.danger })
     let worked = !setup.practice.is_empty()
     let box = v.style(ui.Style { bg: .Some(t.raised), radius: UI_R_OPTION, border_w: 1.0, border: .Some(if worked { t.success } else { t.line }) })
@@ -316,7 +324,7 @@ priv fn ui_setup_try(m: UiModel, setup: UiSetup, t: UiTheme, mut v: ui.View<UiMs
         let waiting = if m.speech_next is .Some(_) { "Getting ready…" } else { "Your words will appear here" }
         ui_setup_line(mut v, "text", if worked { setup.practice.clone() } else { waiting }, ui_prose(), if worked { t.text } else { t.faint })
         if worked {
-            ui_setup_line(mut v, "worked", "That worked. You're all set.", ui_small(), t.success)
+            ui_setup_line(mut v, "worked", "That worked, and setup is done", ui_small(), t.success)
         }
     }
     ui_setup_card(mut v, "options", t) { mut v =>

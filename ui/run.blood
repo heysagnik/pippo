@@ -133,12 +133,34 @@ priv fn ui_apply(mut m: UiModel, move msg: UiMsg, configs: std.sync.Channel<AsrC
         .Sound => NativeHost.sound(host_sound(m.settings.sounds.kind), 0, m.settings.sounds.volume),
         .Login(on) => {
             let saved = NativeHost.login_set(if on { 1 } else { 0 }) != 0
-            m.login = NativeHost.login_get() != 0
-            m.error = if saved { "" } else { "Windows did not save that." }
+            m.login_done(on, saved, NativeHost.login_get() != 0)
         },
         .Quit => return true,
     }
     false
+}
+
+/// Uploads the icon to the settings window at the sizes it is shown, in the pixels
+/// of its display; false while the window is not ready.
+priv fn ui_load_marks(mut r: ui.app.Runner<UiWin, UiMsg>, mut m: UiModel, dpi: u32) -> bool needs { NativeHost, ui.WindowHost } {
+    let marks: Vec<UiMark> = []
+    let buffer = Vec.filled<u8>(256 * 256 * 4, 0)
+    for at in 0u64..3 {
+        let size = UI_MARK_SIZES[at]
+        let side = std.f32.round(size * dpi.to_f32() / 96.0).to_u32()
+        let bytes = side.to_u64() * side.to_u64() * 4
+        if bytes > buffer.len() || NativeHost.icon(side, mut buffer.items.slice_mut(0, bytes)) == 0 {
+            continue
+        }
+        let image = if at < m.marks.len() { m.marks[at].image } else { ui.ImageId.none() }
+        let uploaded = r.with_window(.Main) { mut w => image = w.replace_image(image, buffer.view_of()[0..bytes], side.to_u64(), side.to_u64()) }
+        if !uploaded || image.is_none() {
+            return false
+        }
+        marks.push(UiMark { size, image })
+    }
+    m.marks = marks
+    true
 }
 
 /// Puts the overlay at the top or bottom centre of the screen the pointer is on.
@@ -183,6 +205,7 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
     m.still = NativeHost.still() != 0
     m.open = NativeHost.at_login() == 0 || m.setup is .Some(_)
     m.login = NativeHost.login_get() != 0
+    m.packaged = NativeHost.packaged() != 0
     m.tallest = NativeHost.work_height().to_f32()
     m.mics = ui_list_mics()
     ui_choose_mic(m.settings)
@@ -197,6 +220,8 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
     // Turns left until a reopened window exists and can be brought forward.
     let raise: u64 = 0
     let dressed = false
+    // The dots per inch the icon was uploaded for.
+    let marks_dpi: u32 = 0
     let hud_until_ns: u64 = 0
     let trim_at_ns: Option<u64> = .None
     // The overlay window exists only while it shows, and is placed once made.
@@ -216,6 +241,17 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
         }
         if !dressed && m.open {
             dressed = NativeHost.dress_window(ui_base(m.dark), if m.dark { 1 } else { 0 }) != 0
+        }
+        if !m.open {
+            // The window took its images with it.
+            m.marks = []
+            marks_dpi = 0
+        } else {
+            let dpi = NativeHost.dpi()
+            if dpi != 0 && dpi != marks_dpi && ui_load_marks(mut r, mut m, dpi) {
+                marks_dpi = dpi
+                r.invalidate(.Main)
+            }
         }
         if raise > 0 {
             raise -= 1

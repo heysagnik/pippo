@@ -21,6 +21,9 @@ uint32_t pippo_host_take_open(void);      // 1 once after tray Open or a click o
 void     pippo_host_raise(void);          // brings the settings window to the front
 void     pippo_host_rehook(void);
 uint32_t pippo_host_dress_window(uint32_t rgb, uint32_t dark); // 1 once the window exists
+uint32_t pippo_host_dpi(void); // of pippo's window; 0 while there is none
+// The program's icon, `side` pixels square, as straight-alpha RGBA; 1 on success.
+uint32_t pippo_host_icon(uint32_t side, uint8_t *rgba, size_t cap);
 uint32_t pippo_host_dark_mode(void);      // 1 if Windows is set to dark apps
 uint32_t pippo_host_take_theme(void);     // 1 once after Windows' colours changed
 uint32_t pippo_host_still(void);          // 1 if Windows is set to show no animations
@@ -95,6 +98,11 @@ void     pippo_host_audio_stop(void);
 void     pippo_host_sound(uint32_t kind, uint32_t ending, uint32_t percent);
 // mode 0 puts the volume back, 1 lowers it to percent of what it is, 2 mutes.
 void     pippo_host_quiet(uint32_t mode, uint32_t percent);
+
+// Whether pippo runs from an MSIX package (the Microsoft Store), and that
+// package's family name as UTF-8; returns bytes written, 0 when not packaged.
+uint32_t pippo_host_packaged(void);
+size_t   pippo_host_package_family(uint8_t *out, size_t cap);
 
 uint32_t pippo_host_login_get(void); // whether pippo opens at login
 uint32_t pippo_host_login_set(uint32_t on); // 1 if saved

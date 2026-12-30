@@ -99,5 +99,11 @@ static int32_t download(const char *url, const char *path, Transfer *t, int redi
 }
 
 int32_t pippo_host_download(const char *url, const char *path) { return download(url, path, &model, 0); }
-int32_t pippo_host_update_download(const char *url, const char *path) { return download(url, path, &update, 0); }
-int32_t pippo_host_update_latest(const char *url, const char *path) { return download(url, path, &update, 1); }
+// The Store updates a packaged pippo, so it asks GitHub for nothing: 4, not found,
+// is what "nothing released" looks like.
+int32_t pippo_host_update_download(const char *url, const char *path) {
+    return pippo_host_packaged() ? 4 : download(url, path, &update, 0);
+}
+int32_t pippo_host_update_latest(const char *url, const char *path) {
+    return pippo_host_packaged() ? 4 : download(url, path, &update, 1);
+}

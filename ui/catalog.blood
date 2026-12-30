@@ -102,6 +102,10 @@ pub fn ui_page_settings(page: UiPage, m: UiModel) -> Vec<UiSetting> {
         .History => [.Past, .Retention, .Recordings, .ClearHistory],
         .About => [.Pippo, .Updates, .Source, .DataFolder, .Credits],
     }
+    // The Store updates a packaged copy.
+    if m.packaged {
+        settings.retain { s => s != .Updates }
+    }
     if m.romanizing().is_empty() {
         settings.retain { s => s != .Romanize }
     }
@@ -252,7 +256,7 @@ priv fn ui_setting(mut v: ui.View<UiMsg>, setting: UiSetting, m: UiModel, t: UiT
                 ui_button(mut v, "ask", "Clear…", t, t.text, .Clear)
             }
         },
-        .Pippo => ui_pippo(mut v, about, t),
+        .Pippo => ui_pippo(mut v, about, m, t),
         .Updates => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_update_actions(m, t, mut v) },
         .Source => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_button(mut v, "open", "Open", t, t.text, .OpenSource) },
         .DataFolder => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_button(mut v, "open", "Open", t, t.text, .OpenFolder) },
@@ -292,9 +296,9 @@ priv fn ui_shortcut_row(mut v: ui.View<UiMsg>, key: str, title: str, about: str,
 }
 
 /// The program's icon, name and version.
-priv fn ui_pippo(mut v: ui.View<UiMsg>, about: str, t: UiTheme) {
+priv fn ui_pippo(mut v: ui.View<UiMsg>, about: str, m: UiModel, t: UiTheme) {
     v.row("Pippo", ui.Box { gap: UI_L, pad: ui.Insets.xy(0.0, UI_L) }) { mut v =>
-        ui_mark(mut v, "icon", 48.0)
+        ui_mark(mut v, "icon", m.marks, 48.0)
         v.col("copy", ui.Box { gap: UI_XS }) { mut v =>
             v.row("name", ui.Box { gap: UI_S, align: .End }) { mut v =>
                 ui_wordmark(mut v, "name", t.text)

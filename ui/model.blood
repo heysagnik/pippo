@@ -219,6 +219,8 @@ pub struct UiModel {
     pub listening: bool
     /// Whether pippo opens at login.
     pub login: bool
+    /// Installed from the Microsoft Store.
+    pub packaged: bool
     pub mics: Vec<UiMic>
     /// Loudness for the microphone menu's meter, eased.
     pub mic_level: f32
@@ -262,6 +264,8 @@ pub struct UiModel {
     pub hud_window: bool
     /// Device pixels per point where the indicator shows.
     pub hud_scale: f32
+    /// Empty while there is no settings window.
+    pub marks: Vec<UiMark>
     /// Windows is set to dark apps.
     pub dark: bool
     pub error: str
@@ -298,7 +302,7 @@ pub fn UiModel.load(folder: str, now_ms: u64) -> UiModel needs { std.sys.Fs } {
         open: true, page: .General, find: "", overlay: .Hidden, words_query: "", forgetting: false, setup,
         release: .None, offered: .None, release_bytes: 0, check_at_ns: 0, checking_quietly: false,
         past_open: false, query: "", rehearing: 0,
-        clearing: false, held: ui.NO_KEY, menu_up: false, menu_h: UI_MENU_H, tallest: UI_WINDOW_H, still: false, wave: UiWave.new(), hud: .Listening, hud_shown: 0.0, hud_window: false, hud_scale: 1.0, dark: false,
+        clearing: false, held: ui.NO_KEY, menu_up: false, menu_h: UI_MENU_H, tallest: UI_WINDOW_H, still: false, wave: UiWave.new(), hud: .Listening, hud_shown: 0.0, hud_window: false, hud_scale: 1.0, marks: [], packaged: false, dark: false,
         error: if locked { "vocabulary.txt cannot be read, so it is left untouched." } else { "" },
     }
     m.prune(now_ms)
@@ -348,7 +352,7 @@ pub fn UiModel.updating(m: UiModel) -> bool {
 
 /// Whether to look for a newer release now; true once each time it is due.
 pub fn UiModel.check_due(mut m: UiModel, now_ns: u64) -> bool {
-    if now_ns < m.check_at_ns {
+    if m.packaged || now_ns < m.check_at_ns {
         return false
     }
     m.check_at_ns = now_ns + UI_CHECK_NS
@@ -357,6 +361,21 @@ pub fn UiModel.check_due(mut m: UiModel, now_ns: u64) -> bool {
     }
     m.checking_quietly = true
     true
+}
+
+/// Takes what became of turning start at login `on` or off: `saved` by Windows or
+/// not, and whether pippo now starts then.
+pub fn UiModel.login_done(mut m: UiModel, on: bool, saved: bool, login: bool) {
+    m.login = login
+    m.error = if saved {
+        ""
+    } else if m.packaged && on {
+        // Only the user can turn a Store app's startup back on, so show them this.
+        m.open = true
+        "Turn pippo on in Windows Settings > Apps > Startup."
+    } else {
+        "Windows did not save that."
+    }
 }
 
 /// Whether the settings found show instead of a page.

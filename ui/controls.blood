@@ -116,7 +116,7 @@ pub const UI_CAPS_BIG: UiCaps = UiCaps { height: 44.0, inset: 14.0, gap: 6.0, ra
 priv fn UiCaps.legend(caps: UiCaps) -> ui.Font { ui_font(caps.size, UI_FACE_MEDIUM, caps.size + 5.0) }
 
 /// Keys side by side, pressed `down` by 0 to 1.
-priv fn ui_keycaps(mut v: ui.View<UiMsg>, key: str, labels: Vec<str>, caps: UiCaps, down: f32, t: UiTheme) {
+pub fn ui_keycaps(mut v: ui.View<UiMsg>, key: str, labels: Vec<str>, caps: UiCaps, down: f32, t: UiTheme) {
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: caps.height }, gap: caps.gap }) { mut v =>
         for at in 0..labels.len() {
             ui_keycap(mut v, "cap-$at", labels[at], caps, down, t)

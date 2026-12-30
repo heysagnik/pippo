@@ -20,6 +20,8 @@ pub shareable extern service NativeHost {
     fn raise() = "pippo_host_raise"
     fn rehook() = "pippo_host_rehook"
     fn dress_window(rgb: u32, dark: u32) -> u32 = "pippo_host_dress_window"
+    fn dpi() -> u32 = "pippo_host_dpi"
+    fn icon(side: u32, mut rgba: [u8]) -> u32 = "pippo_host_icon"
     fn dark_mode() -> u32 = "pippo_host_dark_mode"
     fn take_theme() -> u32 = "pippo_host_take_theme"
     fn still() -> u32 = "pippo_host_still"
@@ -78,6 +80,8 @@ pub shareable extern service NativeHost {
     fn sound(kind: u32, ending: u32, percent: u32) = "pippo_host_sound"
     fn quiet(mode: u32, percent: u32) = "pippo_host_quiet"
 
+    fn packaged() -> u32 = "pippo_host_packaged"
+    fn package_family(mut out: [u8]) -> std.ffi.CSize = "pippo_host_package_family"
     fn login_get() -> u32 = "pippo_host_login_get"
     fn login_set(on: u32) -> u32 = "pippo_host_login_set"
     fn at_login() -> u32 = "pippo_host_at_login"

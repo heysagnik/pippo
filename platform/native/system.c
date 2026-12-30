@@ -22,6 +22,7 @@ static int login_command(wchar_t *out) {
 uint32_t pippo_host_login_get(void) {
     wchar_t want[MAX_PATH + 16], have[MAX_PATH + 16];
     DWORD size = sizeof(have);
+    if (pippo_host_packaged()) return pippo_startup_get();
     return login_command(want) &&
            RegGetValueW(HKEY_CURRENT_USER, run_key, L"pippo", RRF_RT_REG_SZ, NULL, have, &size) == ERROR_SUCCESS &&
            lstrcmpiW(want, have) == 0;
@@ -29,6 +30,7 @@ uint32_t pippo_host_login_get(void) {
 
 uint32_t pippo_host_login_set(uint32_t on) {
     wchar_t command[MAX_PATH + 16];
+    if (pippo_host_packaged()) return pippo_startup_set(on);
     if (!on) {
         LSTATUS gone = RegDeleteKeyValueW(HKEY_CURRENT_USER, run_key, L"pippo");
         return gone == ERROR_SUCCESS || gone == ERROR_FILE_NOT_FOUND;
@@ -66,6 +68,47 @@ uint32_t pippo_host_dress_window(uint32_t rgb, uint32_t dark) {
     DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
     DwmSetWindowAttribute(h, DWMWA_TEXT_COLOR, &text, sizeof(text));
     return 1;
+}
+
+uint32_t pippo_host_dpi(void) {
+    HWND h = NULL;
+    EnumWindows(find_own, (LPARAM)&h);
+    return h ? GetDpiForWindow(h) : 0;
+}
+
+// The first icon in the program is its own.
+static BOOL CALLBACK first_icon(HMODULE module, LPCWSTR type, LPWSTR name, LONG_PTR icon) {
+    (void)type;
+    LPARAM *found = (LPARAM *)icon;
+    found[1] = (LPARAM)LoadImageW(module, name, IMAGE_ICON, (int)found[0], (int)found[0], LR_DEFAULTCOLOR);
+    return FALSE;
+}
+
+uint32_t pippo_host_icon(uint32_t side, uint8_t *rgba, size_t cap) {
+    if (!side || side > 256 || cap < (size_t)side * side * 4) return 0;
+    LPARAM found[2] = {(LPARAM)side, 0};
+    EnumResourceNamesW(GetModuleHandleW(NULL), (LPCWSTR)RT_GROUP_ICON, first_icon, (LONG_PTR)found);
+    HICON icon = (HICON)found[1];
+    ICONINFO info;
+    if (!icon || !GetIconInfo(icon, &info)) return 0;
+    BITMAPINFO want = {0};
+    want.bmiHeader.biSize = sizeof(want.bmiHeader);
+    want.bmiHeader.biWidth = (LONG)side;
+    want.bmiHeader.biHeight = -(LONG)side; // top row first
+    want.bmiHeader.biPlanes = 1;
+    want.bmiHeader.biBitCount = 32;
+    HDC dc = GetDC(NULL);
+    int rows = GetDIBits(dc, info.hbmColor, 0, side, rgba, &want, DIB_RGB_COLORS);
+    ReleaseDC(NULL, dc);
+    DeleteObject(info.hbmColor);
+    DeleteObject(info.hbmMask);
+    DestroyIcon(icon);
+    for (size_t at = 0; at < (size_t)side * side * 4; at += 4) {
+        uint8_t blue = rgba[at];
+        rgba[at] = rgba[at + 2];
+        rgba[at + 2] = blue;
+    }
+    return rows == (int)side;
 }
 
 static BOOL CALLBACK raise_own(HWND h, LPARAM unused) {
