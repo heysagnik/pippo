@@ -1,0 +1,127 @@
+namespace pippo
+
+// tinyasr's C API (refs: include/tinyasr.h). Models may be shared, but a
+// recognition object belongs to one thread.
+
+/// The API and model format version these bindings were written against.
+pub const ASR_VERSION: u32 = 10
+
+@repr(transparent) @derive(Copy)
+pub struct AsrModel { priv raw: u64 }
+
+@repr(transparent) @derive(Copy)
+pub struct AsrFile { priv raw: u64 }
+
+pub shareable extern service Tinyasr {
+    fn version() -> u32 = "tinyasr_version"
+    fn load_file(asr_path: std.ffi.CStr, vad_path: std.ffi.CStr, mut err: [u8]) -> Option<AsrModel> = "tinyasr_load_file"
+    fn set_threads(model: AsrModel, threads: u32) = "tinyasr_set_threads"
+    fn free(model: AsrModel) = "tinyasr_free"
+    fn file_new(model: AsrModel, lang: std.ffi.CStr, beam: u32, mut err: [u8]) -> Option<AsrFile> = "tinyasr_file_new"
+    fn file_set_context(file: AsrFile, title: std.ffi.CStr, description: std.ffi.CStr, caption: std.ffi.CStr, score: f32) = "tinyasr_file_set_context"
+    fn file_push(file: AsrFile, pcm: [f32]) = "tinyasr_file_push"
+    fn file_finish(file: AsrFile) = "tinyasr_file_finish"
+    fn file_next(file: AsrFile) -> Option<std.ffi.CStr> = "tinyasr_file_next"
+    fn file_free(file: AsrFile) = "tinyasr_file_free"
+}
+
+/// Appends one `tinyasr_file_next` word array, spacing each word unless it
+/// carries `join`.
+pub fn asr_append_words(mut out: str, words: str) fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(words)
+    let items = std.json.Cursor.new(bytes.view_of())
+    while items.next_elem()? is .Some(word) {
+        let piece = word.field("text")?.as_str()?
+        if !out.is_empty() && !word.bool_or("join", false)? {
+            out.push(" ")
+        }
+        out.push(piece)
+    }
+}
+
+/// More than this is hardly faster.
+priv const ASR_THREADS: u32 = 4
+
+/// Loads the recognizer `file` and the voice detector from the models folder.
+/// `.None` if either is missing or does not suit this library.
+pub fn asr_load(folder: str, file: str) -> Option<AsrModel> needs { Tinyasr } {
+    let err = Vec.filled<u8>(256, 0)
+    let loaded = provide { std.mem.Arena } {
+        try {
+            Tinyasr.load_file(std.ffi.CStr.from_str(speech_path(folder, file))?, std.ffi.CStr.from_str("$folder\\models\\silero_vad.onnx")?, mut err.items.slice_mut(0, 256))
+        } catch {
+            std.Malformed { .. } => .None,
+        }
+    }
+    if loaded is .Some(model) {
+        Tinyasr.set_threads(model, ASR_THREADS)
+    }
+    loaded
+}
+
+/// How strongly recognition leans toward the vocabulary.
+priv const ASR_BIAS: f32 = 2.5
+
+/// The vocabulary file's plain terms, as tinyasr's context text. Replacement
+/// lines are left out: their left side is a mishearing.
+pub fn asr_terms(vocabulary: str) -> str {
+    let terms = ""
+    for line in vocabulary.lines() {
+        let entry = line.trim()
+        if entry.is_empty() || entry.contains("=>") {
+            continue
+        }
+        if !terms.is_empty() {
+            terms.push(", ")
+        }
+        terms.push(entry)
+    }
+    terms
+}
+
+priv fn asr_bias(file: AsrFile, terms: str) needs { Tinyasr } {
+    if terms.is_empty() {
+        return
+    }
+    provide { std.mem.Arena } {
+        try {
+            Tinyasr.file_set_context(file, std.ffi.CStr.from_str(terms)?, c"", c"", ASR_BIAS)
+        } catch {
+            std.Malformed { .. } => {},
+        }
+    }
+}
+
+/// The text of one clip spoken in `language`. Blocks for as long as recognition takes.
+pub fn asr_transcribe(model: AsrModel, language: str, terms: str, job: AsrJob) -> AsrDone needs { Tinyasr } {
+    let failed = AsrDone { job: job.job, ok: false, heard: Heard { text: "" } }
+    let err = Vec.filled<u8>(256, 0)
+    let opened = provide { std.mem.Arena } {
+        try {
+            Tinyasr.file_new(model, std.ffi.CStr.from_str(language)?, 0, mut err.items.slice_mut(0, 256))
+        } catch {
+            std.Malformed { .. } => .None,
+        }
+    }
+    let .Some(file) = opened else { return failed }
+    defer Tinyasr.file_free(file)
+    asr_bias(file, terms)
+    Tinyasr.file_push(file, job.audio.view_of())
+    Tinyasr.file_finish(file)
+    let text = ""
+    loop {
+        let next = Tinyasr.file_next(file)
+        let .Some(words) = next else { break }
+        let read = try {
+            asr_append_words(mut text, words.to_str()?)?
+            true
+        } catch {
+            std.Malformed { .. } => false,
+            std.json.Bad { .. } => false,
+        }
+        if !read {
+            return failed
+        }
+    }
+    AsrDone { job: job.job, ok: true, heard: Heard { text, language: language.clone() } }
+}

@@ -1,0 +1,171 @@
+namespace pippo
+
+priv fn learning(mut d: FakeDesk) -> App { App.new({ c => fake_io(mut d, c) }, Settings {}, "") }
+
+priv fn pasted(mut app: App, mut d: FakeDesk) {
+    dictate(mut app, mut d)
+    let _ = answer(mut d, "Ask cloud now.")
+    run(mut app, mut d, 300)
+}
+
+priv fn strike(mut app: App, mut d: FakeDesk, vk: u32) {
+    key(mut d, vk, true)
+    key(mut d, vk, false)
+    run(mut app, mut d, 10)
+}
+
+priv fn type_claude(mut app: App, mut d: FakeDesk) {
+    key(mut d, 160, true)
+    strike(mut app, mut d, 67)
+    key(mut d, 160, false)
+    for vk in [76u32, 65, 85, 68, 69] {
+        strike(mut app, mut d, vk)
+    }
+}
+
+/// Turns "Ask cloud now." into "Ask Claude now." from the end of it.
+priv fn retype(mut app: App, mut d: FakeDesk) {
+    for _ in 0..5 {
+        strike(mut app, mut d, 37)
+    }
+    for _ in 0..5 {
+        strike(mut app, mut d, 8)
+    }
+    type_claude(mut app, mut d)
+}
+
+priv fn click(mut app: App, mut d: FakeDesk) {
+    d.mouse += 1
+    run(mut app, mut d, 200)
+}
+
+priv fn select_cloud(mut app: App, mut d: FakeDesk) {
+    d.caret = .Some(("Ask ", "cloud", " now."))
+    click(mut app, mut d)
+}
+
+priv fn corrected(d: FakeDesk) -> bool { d.corrected.len() == 1 && d.corrected[0].written == "Claude" }
+
+test "edit keys are followed until Enter, the next dictation, another window or time is up" {
+    for turn in 0u64..4 {
+        let d = fake_desk()
+        let app = learning(mut d)
+        pasted(mut app, mut d)
+        retype(mut app, mut d)
+        assert d.corrected.is_empty()
+        if turn == 0 {
+            strike(mut app, mut d, 13)
+        } else if turn == 1 {
+            key(mut d, HOTKEY_VK, true)
+        } else if turn == 2 {
+            d.front = 2
+        } else {
+            d.now += APP_TYPING_MS
+        }
+        run(mut app, mut d, 100)
+        assert corrected(d)
+        let looked = d.typed
+        strike(mut app, mut d, 65)
+        assert d.typed == looked
+    }
+}
+
+test "a double click selects and typing replaces" {
+    let d = fake_desk()
+    let app = learning(mut d)
+    pasted(mut app, mut d)
+    select_cloud(mut app, mut d)
+    type_claude(mut app, mut d)
+    strike(mut app, mut d, 13)
+    assert corrected(d)
+}
+
+test "the cursor is asked for only once a drag is let go" {
+    let d = fake_desk()
+    let app = learning(mut d)
+    pasted(mut app, mut d)
+    d.held.push(1)
+    d.caret = .Some(("Ask ", "cloud", " now."))
+    click(mut app, mut d)
+    assert d.asks == 0
+    d.held.retain { k => k != 1 }
+    run(mut app, mut d, 200)
+    assert d.asks == 1
+}
+
+test "typing outside the pasted text is not looked at" {
+    let d = fake_desk()
+    let app = learning(mut d)
+    pasted(mut app, mut d)
+    d.caret = .Some(("Dear Bob", "", ", Ask cloud now."))
+    click(mut app, mut d)
+    strike(mut app, mut d, 65)
+    assert d.typed == 0
+    select_cloud(mut app, mut d)
+    type_claude(mut app, mut d)
+    strike(mut app, mut d, 13)
+    assert corrected(d)
+}
+
+test "a terminal click keeps the cursor, and another pane ends it" {
+    let d = fake_desk()
+    d.terminal = true
+    let app = learning(mut d)
+    pasted(mut app, mut d)
+    click(mut app, mut d)
+    retype(mut app, mut d)
+    d.gone = true
+    click(mut app, mut d)
+    assert corrected(d)
+    assert d.armed_field == false
+}
+
+test "a click that cannot be placed ends it" {
+    for turn in 0u64..3 {
+        let d = fake_desk()
+        let app = learning(mut d)
+        pasted(mut app, mut d)
+        if turn == 0 {
+            // No cursor to ask for.
+            click(mut app, mut d)
+        } else if turn == 1 {
+            d.gone = true
+            click(mut app, mut d)
+        } else {
+            d.other_presses += 1
+            click(mut app, mut d)
+        }
+        type_claude(mut app, mut d)
+        assert d.typed == 0
+        assert !d.armed_field
+    }
+}
+
+test "no key is looked at when not armed" {
+    for turn in 0u64..5 {
+        let d = fake_desk()
+        d.secret = turn == 1
+        let app = if turn == 0 { App.new({ c => fake_io(mut d, c) }, Settings { learn: false }, "") } else { learning(mut d) }
+        // Before any paste.
+        strike(mut app, mut d, 65)
+        if turn == 2 {
+            // A key before it is known whether keys may be followed.
+            d.slow = true
+            pasted(mut app, mut d)
+            strike(mut app, mut d, 65)
+            d.slow = false
+        } else {
+            pasted(mut app, mut d)
+        }
+        if turn == 3 {
+            strike(mut app, mut d, 9)
+        }
+        if turn == 4 {
+            strike(mut app, mut d, 13)
+        }
+        strike(mut app, mut d, 65)
+        assert d.typed == 0
+        strike(mut app, mut d, 13)
+        assert d.corrected.is_empty()
+    }
+}

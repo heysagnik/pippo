@@ -1,0 +1,234 @@
+namespace pippo
+
+test "another key cancels and disarms the mask" {
+    let d = fake_desk()
+    let app = start(mut d)
+    key(mut d, HOTKEY_VK, true)
+    run(mut app, mut d, 10)
+    key(mut d, 0x09, true)
+    run(mut app, mut d, 10)
+    assert d.armed == 0
+    assert !d.mic
+}
+
+test "a click cancels but keeps the mask armed" {
+    let d = fake_desk()
+    let app = start(mut d)
+    key(mut d, HOTKEY_VK, true)
+    run(mut app, mut d, 10)
+    d.mouse += 1
+    run(mut app, mut d, 10)
+    assert d.armed == HOTKEY_VK
+    assert !d.mic
+}
+
+test "a missed release is recovered" {
+    let d = fake_desk()
+    let app = start(mut d)
+    key(mut d, HOTKEY_VK, true)
+    run(mut app, mut d, 10)
+    speak(mut d, 600)
+    run(mut app, mut d, 600)
+    d.held.clear()
+    run(mut app, mut d, APP_RECOVER_MS + 300)
+    assert !d.mic
+    assert d.jobs.len() == 1
+}
+
+test "the overlay follows a dictation" {
+    let d = fake_desk()
+    let app = start(mut d)
+    assert app.overlay() == .Hidden
+    key(mut d, HOTKEY_VK, true)
+    run(mut app, mut d, 10)
+    assert app.overlay() == .Listening
+    speak(mut d, 600)
+    run(mut app, mut d, 600)
+    key(mut d, HOTKEY_VK, false)
+    run(mut app, mut d, 300)
+    assert app.overlay() == .Transcribing
+    let _ = answer(mut d, "done")
+    run(mut app, mut d, 20)
+    assert app.overlay() == .Hidden
+}
+
+test "a recorded shortcut works at once, and the old one stops" {
+    let d = fake_desk()
+    let app = start(mut d)
+    app.record({ c => fake_io(mut d, c) }, .Dictation)
+    assert d.capturing
+    key(mut d, 0xA2, true)
+    key(mut d, 0x20, true)
+    run(mut app, mut d, 10)
+    let chosen = Shortcut { vk: 0x20, ctrl: true }
+    assert d.recorded == .Take(chosen)
+    assert d.bound == chosen
+    assert !d.capturing
+    // The press that recorded it does not dictate.
+    assert !d.mic
+    key(mut d, 0x20, true)
+    key(mut d, 0x20, false)
+    key(mut d, 0xA2, false)
+    run(mut app, mut d, 10)
+    assert !d.mic
+    key(mut d, HOTKEY_VK, true)
+    key(mut d, HOTKEY_VK, false)
+    run(mut app, mut d, 10)
+    assert !d.mic
+    key(mut d, 0xA2, true)
+    key(mut d, 0x20, true)
+    run(mut app, mut d, 10)
+    assert d.mic
+}
+
+test "leaving the window cancels recording and keeps the shortcut" {
+    let d = fake_desk()
+    let app = start(mut d)
+    app.record({ c => fake_io(mut d, c) }, .Dictation)
+    d.front = 2
+    run(mut app, mut d, 10)
+    assert d.recorded == .Cancel
+    assert !d.capturing
+    key(mut d, HOTKEY_VK, true)
+    run(mut app, mut d, 10)
+    assert d.mic
+}
+
+test "a double tap records hands-free, and escape is kept from the app meanwhile" {
+    let d = fake_desk()
+    let app = start(mut d)
+    for _ in 0u64..2 {
+        key(mut d, HOTKEY_VK, true)
+        run(mut app, mut d, 50)
+        key(mut d, HOTKEY_VK, false)
+        run(mut app, mut d, 50)
+    }
+    assert d.mic && d.escape
+    speak(mut d, 600)
+    run(mut app, mut d, 600)
+    assert app.overlay() == .Listening
+    key(mut d, HOTKEY_VK, true)
+    run(mut app, mut d, 10)
+    // The ending press must not open a menu either.
+    assert d.armed == HOTKEY_VK
+    key(mut d, HOTKEY_VK, false)
+    run(mut app, mut d, 300)
+    assert !d.mic && !d.escape
+    let _ = answer(mut d, "hands free")
+    run(mut app, mut d, 50)
+    assert d.pastes == ["hands free"]
+}
+
+test "a hands-free recording that ends by itself lets go of escape and the shortcut" {
+    let d = fake_desk()
+    let app = App.new({ c => fake_io(mut d, c) }, Settings { mode: .Tap }, "")
+    // The microphone goes.
+    tap(mut app, mut d)
+    speak(mut d, 600)
+    run(mut app, mut d, 600)
+    assert d.escape
+    d.mic_fails = true
+    run(mut app, mut d, 20)
+    assert !d.mic && !d.escape
+    tap(mut app, mut d)
+    assert d.mic && d.escape
+    tap(mut app, mut d)
+    run(mut app, mut d, 300)
+    // It does not open.
+    d.mic_refuses = true
+    tap(mut app, mut d)
+    assert !d.mic && !d.escape
+    d.mic_refuses = false
+    // The longest recording is reached.
+    tap(mut app, mut d)
+    speak(mut d, 600)
+    run(mut app, mut d, 600)
+    d.now += DICTATION_MAX_MS
+    run(mut app, mut d, 300)
+    assert !d.mic && !d.escape
+    tap(mut app, mut d)
+    assert d.mic
+}
+
+test "a tap right after a recording still locks" {
+    let d = fake_desk()
+    let app = App.new({ c => fake_io(mut d, c) }, Settings { mode: .Tap }, "")
+    tap(mut app, mut d)
+    speak(mut d, 600)
+    run(mut app, mut d, 600)
+    tap(mut app, mut d)
+    // Pressed while the first one's tail is still being recorded.
+    tap(mut app, mut d)
+    run(mut app, mut d, 300)
+    assert d.mic && d.escape
+}
+
+test "escape drops a hands-free recording" {
+    let d = fake_desk()
+    let app = App.new({ c => fake_io(mut d, c) }, Settings { mode: .Tap }, "")
+    key(mut d, HOTKEY_VK, true)
+    key(mut d, HOTKEY_VK, false)
+    run(mut app, mut d, 10)
+    speak(mut d, 600)
+    run(mut app, mut d, 600)
+    key(mut d, KEY_ESCAPE, true)
+    key(mut d, KEY_ESCAPE, false)
+    run(mut app, mut d, 300)
+    assert !d.mic && !d.escape
+    assert d.jobs.is_empty()
+}
+
+test "dictation is sounded and other audio lowered, and put back" {
+    let d = fake_desk()
+    let app = App.new({ c => fake_io(mut d, c) }, Settings { others: .Lower }, "")
+    key(mut d, HOTKEY_VK, true)
+    speak(mut d, 600)
+    run(mut app, mut d, 190)
+    assert d.sounds.is_empty() && d.others == .Nothing
+    run(mut app, mut d, 400)
+    assert d.sounds == [false]
+    assert d.others == .Lower
+    key(mut d, HOTKEY_VK, false)
+    run(mut app, mut d, 20)
+    assert d.sounds == [false, true]
+    assert d.others == .Nothing
+}
+
+test "a modifier used for another shortcut makes no sound" {
+    let d = fake_desk()
+    let app = App.new({ c => fake_io(mut d, c) }, Settings { others: .Mute }, "")
+    key(mut d, HOTKEY_VK, true)
+    speak(mut d, 100)
+    run(mut app, mut d, 100)
+    key(mut d, 0x09, true)
+    run(mut app, mut d, 500)
+    assert d.sounds.is_empty() && d.others == .Nothing
+}
+
+test "quitting while dictating puts other audio back" {
+    let d = fake_desk()
+    let app = App.new({ c => fake_io(mut d, c) }, Settings { others: .Mute }, "")
+    key(mut d, HOTKEY_VK, true)
+    run(mut app, mut d, 300)
+    assert d.others == .Mute
+    app.shutdown { c => fake_io(mut d, c) }
+    assert d.others == .Nothing
+}
+
+test "paused, the shortcuts are let through and do nothing" {
+    let d = fake_desk()
+    let app = App.new({ c => fake_io(mut d, c) }, Settings { shortcut: Shortcut { vk: 0x78 }, listen_at_start: false }, "")
+    assert !d.listening && d.bound.vk == 0
+    key(mut d, 0x78, true)
+    run(mut app, mut d, 300)
+    assert !d.mic
+    key(mut d, 0x78, false)
+    run(mut app, mut d, 50)
+    app.listen({ c => fake_io(mut d, c) }, true)
+    assert d.listening && d.bound.vk == 0x78
+    key(mut d, 0x78, true)
+    run(mut app, mut d, 50)
+    assert d.mic
+    app.listen({ c => fake_io(mut d, c) }, false)
+    assert !d.mic
+}

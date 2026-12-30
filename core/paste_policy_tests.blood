@@ -1,0 +1,59 @@
+namespace pippo
+
+priv fn paste_test_restore(mut r: PasteRestore<str>, generation: u64, now: u32) -> str {
+    match move r.decide(generation, now) {
+        .Superseded => "superseded",
+        .Changed => "changed",
+        .Nothing => "nothing",
+        .Restore(s) => s.clone(),
+    }
+}
+
+test "shell windows and empty text are not pasted into" {
+    assert paste_decide("hi", paste_window(true, "Progman", "explorer.exe")) == .CopyOnly
+    assert paste_decide("hi", paste_window(true, "shell_traywnd", "Explorer.EXE")) == .CopyOnly
+    assert paste_decide("hi", paste_window(false, "", "")) == .CopyOnly
+    assert paste_decide("  ", paste_window(false, "", "")) == .Nothing
+    assert !paste_window(true, "WorkerW", "chrome.exe").shell
+    assert !paste_window(true, "CabinetWClass", "explorer.exe").shell
+}
+
+test "remote desktop waits longer" {
+    assert paste_decide("hi", paste_window(true, "Notepad", "notepad.exe")) == .Send(PastePlan { delay_ms: 0, restore_ms: 500 })
+    assert paste_decide("hi", paste_window(true, "TscShellContainerClass", "mstsc.exe")) == .Send(PastePlan { delay_ms: 400, restore_ms: 3000 })
+}
+
+test "modifier wait gives up unless the shortcut is held" {
+    assert paste_modifier_wait(false, false, 0) == .Proceed
+    assert paste_modifier_wait(true, false, 1999) == .Poll
+    assert paste_modifier_wait(true, false, 2000) == .GiveUp
+    assert paste_modifier_wait(true, true, 60_000) == .Poll
+}
+
+test "rapid pastes restore the original once" {
+    let r: PasteRestore<str> = PasteRestore {}
+    let first = r.register(.Some("original"), 10, 11)
+    let second = r.register(.Some("first paste"), 11, 12)
+    assert paste_test_restore(mut r, first, 12) == "superseded"
+    assert paste_test_restore(mut r, second, 12) == "original"
+    assert paste_test_restore(mut r, second, 12) == "nothing"
+}
+
+test "external changes, keep and unreadable clipboards" {
+    let r: PasteRestore<str> = PasteRestore {}
+    let stale = r.register(.Some("old"), 1, 2)
+    assert paste_test_restore(mut r, stale, 9) == "changed"
+    let next = r.register(.Some("user copy"), 9, 10)
+    assert paste_test_restore(mut r, next, 10) == "user copy"
+    let kept = r.register(.Some("before"), 20, 21)
+    r.keep()
+    assert paste_test_restore(mut r, kept, 21) == "superseded"
+    let unreadable = r.register(.None, 30, 31)
+    assert paste_test_restore(mut r, unreadable, 31) == "nothing"
+}
+
+test "consoles are told apart" {
+    assert paste_window(true, "CASCADIA_HOSTING_WINDOW_CLASS", "WindowsTerminal.exe").terminal
+    assert paste_window(true, "ConsoleWindowClass", "cmd.exe").terminal
+    assert !paste_window(true, "Notepad", "notepad.exe").terminal
+}

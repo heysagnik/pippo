@@ -1,0 +1,238 @@
+namespace pippo
+
+// Carry out the effects of `Dictation.step` in order.
+
+pub const DICTATION_MIN_HOLD_MS: u64 = 300
+pub const DICTATION_TAIL_MS: u64 = 200
+pub const DICTATION_MAX_MS: u64 = 1_800_000
+pub const DICTATION_MIN_CLIP_MS: u64 = 1500
+pub const DICTATION_GATE_DBFS: f64 = -50.0
+
+/// Mic events name the `OpenMic` they belong to, so a closed stream's leftovers are ignored.
+pub enum DictationInput {
+    Hotkey { action: HotkeyAction, at_ms: u64 }
+    /// `level_dbfs` is the chunk's loudness, `dur_ms` its length.
+    Chunk { mic: u64, level_dbfs: f64, dur_ms: u64, at_ms: u64 }
+    MicLost { mic: u64, at_ms: u64 }
+    TranscriptReady { job: u64, heard: Heard }
+    TranscriptFailed { job: u64 }
+    Tick { at_ms: u64 }
+}
+
+@derive(Eq, Show)
+pub enum DictationEffect {
+    OpenMic { mic: u64 }
+    CloseMic { mic: u64 }
+    StartJob { job: u64 }
+    FeedJob { job: u64 }
+    /// Transcribe, after appending `pad_ms` of silence.
+    FinishJob { job: u64, pad_ms: u64 }
+    DropJob { job: u64 }
+    Paste { heard: Heard }
+    CopyOnly { heard: Heard }
+}
+
+@derive(Copy, Eq, Show)
+pub enum DictationPhase {
+    Idle
+    Pending
+    Recording
+    Finishing
+}
+
+struct DictationQueued {
+    job: u64
+    copy_only: bool
+    done: bool = false
+    heard: Heard = Heard { text: "" }
+}
+
+pub struct Dictation {
+    priv phase: DictationPhase
+    priv mic: u64
+    priv last_job: u64
+    priv job: u64
+    priv pressed_at: u64
+    priv released_at: u64
+    priv clip_ms: u64
+    priv loudest: f64
+    /// A press that arrived during the release tail.
+    priv next_press: Option<u64>
+    priv queue: Vec<DictationQueued>
+}
+
+pub fn Dictation.new() -> Dictation {
+    Dictation {
+        phase: .Idle, mic: 0, last_job: 0, job: 0, pressed_at: 0, released_at: 0,
+        clip_ms: 0, loudest: -1000.0, next_press: .None, queue: [],
+    }
+}
+
+pub fn Dictation.phase_now(d: Dictation) -> DictationPhase { d.phase }
+
+/// Whether a recording is running, or waits for the last one's tail.
+pub fn Dictation.wanted(d: Dictation) -> bool { d.phase == .Pending || d.phase == .Recording || d.next_press is .Some(_) }
+
+pub fn Dictation.step(mut d: Dictation, move input: DictationInput) -> Vec<DictationEffect> {
+    let out: Vec<DictationEffect> = []
+    match move input {
+        .Hotkey { action, at_ms } => dictation_hotkey(mut d, action, at_ms, mut out),
+        .Chunk { mic, level_dbfs, dur_ms, at_ms } => {
+            if mic == d.mic { dictation_chunk(mut d, level_dbfs, dur_ms, at_ms, mut out) }
+        },
+        .MicLost { mic, at_ms } => {
+            if mic == d.mic { dictation_lost(mut d, at_ms, mut out) }
+        },
+        .TranscriptReady { job, heard } => dictation_done(mut d, job, move heard, mut out),
+        .TranscriptFailed { job } => dictation_done(mut d, job, Heard { text: "" }, mut out),
+        .Tick { at_ms } => dictation_clock(mut d, at_ms, mut out),
+    }
+    out
+}
+
+priv fn dictation_hotkey(mut d: Dictation, action: HotkeyAction, at: u64, mut out: Vec<DictationEffect>) {
+    // A late tick must not let this key event overtake a deadline already passed.
+    dictation_clock(mut d, at, mut out)
+    match action {
+        .None | .PasteLast => {},
+        .Start => {
+            if d.phase == .Idle {
+                dictation_press(mut d, at, mut out)
+            } else if d.phase == .Finishing {
+                d.next_press = .Some(at)
+            }
+        },
+        .Finish => {
+            if d.phase == .Finishing {
+                // Released again inside the tail: too short to count.
+                d.next_press = .None
+            } else if d.phase == .Pending {
+                dictation_close(mut d, mut out)
+            } else if d.phase == .Recording {
+                if at.saturating_sub(d.pressed_at) < DICTATION_MIN_HOLD_MS {
+                    out.push(.DropJob { job: d.job })
+                    dictation_close(mut d, mut out)
+                } else {
+                    d.phase = .Finishing
+                    d.released_at = at
+                }
+            }
+        },
+        .Cancel => {
+            if d.phase == .Finishing {
+                // Cancels the press waiting behind the tail, not the released clip.
+                d.next_press = .None
+            } else if d.phase == .Recording {
+                out.push(.DropJob { job: d.job })
+                dictation_close(mut d, mut out)
+            } else if d.phase == .Pending {
+                dictation_close(mut d, mut out)
+            }
+        },
+    }
+}
+
+priv fn dictation_press(mut d: Dictation, at: u64, mut out: Vec<DictationEffect>) {
+    d.phase = .Pending
+    d.pressed_at = at
+    d.mic += 1
+    out.push(.OpenMic { mic: d.mic })
+}
+
+priv fn dictation_close(mut d: Dictation, mut out: Vec<DictationEffect>) {
+    d.phase = .Idle
+    out.push(.CloseMic { mic: d.mic })
+}
+
+priv fn dictation_chunk(mut d: Dictation, level: f64, dur: u64, at: u64, mut out: Vec<DictationEffect>) {
+    if d.phase == .Idle { return }
+    if d.phase == .Pending {
+        d.last_job += 1
+        d.job = d.last_job
+        d.clip_ms = 0
+        d.loudest = -1000.0
+        d.phase = .Recording
+        out.push(.StartJob { job: d.job })
+    }
+    out.push(.FeedJob { job: d.job })
+    // The silence gate and clip length ignore the release tail.
+    if d.phase == .Recording || at <= d.released_at {
+        if level > d.loudest { d.loudest = level }
+    }
+    d.clip_ms += dur
+    dictation_clock(mut d, at, mut out)
+}
+
+priv fn dictation_clock(mut d: Dictation, at: u64, mut out: Vec<DictationEffect>) {
+    if d.phase == .Recording && at.saturating_sub(d.pressed_at) >= DICTATION_MAX_MS {
+        d.phase = .Finishing
+        d.released_at = at
+    } else if d.phase == .Pending && at.saturating_sub(d.pressed_at) >= DICTATION_MAX_MS {
+        dictation_close(mut d, mut out)
+    }
+    if d.phase == .Finishing && at >= d.released_at + DICTATION_TAIL_MS {
+        dictation_close(mut d, mut out)
+        dictation_submit(mut d, false, mut out)
+        if d.next_press is .Some(pressed) {
+            d.next_press = .None
+            dictation_press(mut d, pressed, mut out)
+        }
+    }
+}
+
+priv fn dictation_submit(mut d: Dictation, copy_only: bool, mut out: Vec<DictationEffect>) {
+    if d.loudest < DICTATION_GATE_DBFS {
+        out.push(.DropJob { job: d.job })
+        return
+    }
+    d.queue.push(DictationQueued { job: d.job, copy_only })
+    out.push(.FinishJob { job: d.job, pad_ms: DICTATION_MIN_CLIP_MS.saturating_sub(d.clip_ms) })
+}
+
+priv fn dictation_lost(mut d: Dictation, at: u64, mut out: Vec<DictationEffect>) {
+    if d.phase == .Pending {
+        dictation_close(mut d, mut out)
+    } else if d.phase == .Recording {
+        dictation_close(mut d, mut out)
+        if at.saturating_sub(d.pressed_at) < DICTATION_MIN_HOLD_MS {
+            // Too early to count: reopen for the same press.
+            out.push(.DropJob { job: d.job })
+            dictation_press(mut d, d.pressed_at, mut out)
+        } else {
+            dictation_submit(mut d, true, mut out)
+        }
+    } else if d.phase == .Finishing {
+        dictation_close(mut d, mut out)
+        dictation_submit(mut d, true, mut out)
+        if d.next_press is .Some(pressed) {
+            d.next_press = .None
+            dictation_press(mut d, pressed, mut out)
+        }
+    }
+}
+
+priv fn dictation_done(mut d: Dictation, job: u64, move heard: Heard, mut out: Vec<DictationEffect>) {
+    for q in mut d.queue {
+        if q.job == job && !q.done {
+            q.done = true
+            q.heard = Heard { text: heard.text.trim().clone(), language: heard.language.clone(), clip: heard.clip.clone() }
+        }
+    }
+    // Deliver from the front only, so pastes keep submission order.
+    while dictation_front_done(d) {
+        let item = (try d.queue.remove(0)).ok()
+        if item is .Some(q) {
+            if !q.heard.text.is_empty() {
+                if q.copy_only {
+                    out.push(.CopyOnly { heard: q.heard.clone() })
+                } else {
+                    out.push(.Paste { heard: q.heard.clone() })
+                }
+            }
+        }
+    }
+}
+
+priv fn dictation_front_done(d: Dictation) -> bool {
+    if d.queue.get_view(0) is .Some(q) { q.done } else { false }
+}

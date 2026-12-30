@@ -1,0 +1,217 @@
+namespace pippo
+
+// The pasted text as the keys and clicks after it leave it.
+
+pub const VK_SHIFT: u32 = 16
+
+/// What a key did to the followed text.
+@derive(Copy, Eq, Show)
+pub enum TypedStep {
+    Kept
+    /// It may type a character, which `put` then takes.
+    Char
+    /// Enter: the text is final.
+    Done
+    /// The cursor moved while outside the text: ask where it is.
+    Outside
+    /// The text or the cursor is no longer known.
+    Unsure
+}
+
+pub struct Typed {
+    priv chars: Vec<std.text.Char>
+    priv cursor: u64
+    /// Characters selected from the cursor on.
+    priv selected: u64
+    /// The cursor is elsewhere in the control, where typing is not followed.
+    priv outside: bool
+    pub shift: bool
+    /// Ctrl, Alt or Windows keys held, by their codes.
+    priv chord: Vec<u32>
+}
+
+priv fn typed_chars(text: str) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = []
+    // Controls differ in how they end a line.
+    let after_return = false
+    for c in text.chars() {
+        if c == '\r' {
+            out.push(std.text.Char('\n'))
+        } else if !(c == '\n' && after_return) {
+            out.push(c)
+        }
+        after_return = c == '\r'
+    }
+    out
+}
+
+/// The cursor starts after the pasted text.
+pub fn Typed.new(pasted: str, shift: bool) -> Typed {
+    let chars = typed_chars(pasted)
+    Typed { cursor: chars.len(), chars, selected: 0, outside: false, shift, chord: [] }
+}
+
+pub fn Typed.len(t: Typed) -> u64 { t.chars.len() }
+
+pub fn Typed.text(t: Typed) -> str {
+    let out = ""
+    for c in t.chars {
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+pub fn Typed.wipe(mut t: Typed) {
+    for c in mut t.chars {
+        c = std.text.Char(' ')
+    }
+    t.chars.clear()
+    t.cursor = 0
+    t.selected = 0
+}
+
+priv fn typed_matches(chars: Vec<std.text.Char>, at: u64, part: Vec<std.text.Char>, from: u64, count: u64) -> bool {
+    for i in 0u64..count {
+        if chars[at + i] != part[from + i] {
+            return false
+        }
+    }
+    true
+}
+
+/// Finds the cursor from what the control shows around it: the text before the
+/// selection, the selection and the text after. False, and outside, unless there
+/// is exactly one place in the followed text that fits.
+pub fn Typed.place(mut t: Typed, before: str, selected: str, after: str) -> bool {
+    let left = typed_chars(before)
+    let middle = typed_chars(selected)
+    let right = typed_chars(after)
+    let len = t.chars.len()
+    let size = middle.len()
+    let found: u64 = 0
+    let fits: u64 = 0
+    let at: u64 = 0
+    while at + size <= len {
+        let rest = len - at - size
+        if left.len() >= at && right.len() >= rest && typed_matches(t.chars, 0, left, left.len() - at, at) && typed_matches(t.chars, at, middle, 0, size) && typed_matches(t.chars, at + size, right, 0, rest) {
+            found = at
+            fits += 1
+        }
+        at += 1
+    }
+    t.outside = fits != 1
+    if !t.outside {
+        t.cursor = found
+        t.selected = size
+    }
+    !t.outside
+}
+
+priv fn typed_erase(mut t: Typed) {
+    for _ in 0u64..t.selected {
+        let _ = t.chars.remove(t.cursor) ?? std.text.Char(' ')
+    }
+    t.selected = 0
+}
+
+/// Types the character with code `c` over any selection; false if there is no
+/// such character.
+pub fn Typed.put(mut t: Typed, c: u64) -> bool {
+    if c > 0xFFFF || (c >= 0xD800 && c <= 0xDFFF) {
+        return false
+    }
+    typed_erase(mut t)
+    t.chars.push(std.text.Char(' '))
+    let at = t.chars.len() - 1
+    while at > t.cursor {
+        t.chars[at] = t.chars[at - 1]
+        at -= 1
+    }
+    t.chars[at] = std.text.Char(c.to_u32())
+    t.cursor += 1
+    true
+}
+
+pub fn Typed.step(mut t: Typed, event: KeyEvent) -> TypedStep {
+    let vk = event.vk
+    // Shift, left and right.
+    if vk == VK_SHIFT || vk == 160 || vk == 161 {
+        t.shift = event.down
+        return .Kept
+    }
+    // Ctrl, Alt and the Windows keys do nothing to the text on their own.
+    if vk == 17 || vk == 18 || (vk >= 162 && vk <= 165) || vk == 91 || vk == 92 {
+        t.chord.retain { k => k != vk }
+        if event.down {
+            t.chord.push(vk)
+        }
+        return .Kept
+    }
+    // Releases, and Caps, Num and Scroll Lock.
+    if !event.down || vk == 20 || vk == 144 || vk == 145 {
+        return .Kept
+    }
+    if !t.chord.is_empty() {
+        return .Unsure
+    }
+    if vk == 13 {
+        return .Done
+    }
+    // Tab, Escape and input methods change text unseen.
+    if vk == 9 || vk == 27 || vk == 229 || vk == 231 {
+        return .Unsure
+    }
+    // Paging, Home, End and the arrows.
+    let moves = vk >= 33 && vk <= 40
+    if t.outside {
+        return if moves { .Outside } else { .Kept }
+    }
+    match vk {
+        // Backspace.
+        8 => {
+            if t.selected > 0 {
+                typed_erase(mut t)
+                return .Kept
+            }
+            if t.cursor == 0 {
+                return .Unsure
+            }
+            t.cursor -= 1
+            let _ = t.chars.remove(t.cursor) ?? std.text.Char(' ')
+            .Kept
+        },
+        // Delete; with Shift it cuts.
+        46 => {
+            if t.shift || (t.selected == 0 && t.cursor == t.chars.len()) {
+                return .Unsure
+            }
+            if t.selected == 0 {
+                t.selected = 1
+            }
+            typed_erase(mut t)
+            .Kept
+        },
+        // Left and right; with Shift they select.
+        37 => {
+            if t.shift || (t.selected == 0 && t.cursor == 0) {
+                return .Unsure
+            }
+            if t.selected == 0 {
+                t.cursor -= 1
+            }
+            t.selected = 0
+            .Kept
+        },
+        39 => {
+            if t.shift || (t.selected == 0 && t.cursor == t.chars.len()) {
+                return .Unsure
+            }
+            t.cursor += if t.selected == 0 { 1 } else { t.selected }
+            t.selected = 0
+            .Kept
+        },
+        // Insert, and the other cursor keys.
+        33 | 34 | 35 | 36 | 38 | 40 | 45 => .Unsure,
+        _ => .Char,
+    }
+}

@@ -1,0 +1,91 @@
+namespace pippo
+
+// Russian to Latin letters, the translit typed in chat: no apostrophes for the
+// signs, no diacritics.
+
+/// `text` with its Russian letters in Latin script.
+pub fn russian_text(text: str) -> str {
+    let codes = russian_compose(rom_codes(text))
+    let out = ""
+    // The lowercase letter before, or 0 after anything that is not Cyrillic.
+    let before: u32 = 0
+    for at in 0..codes.len() {
+        let c = codes[at]
+        // A stress mark over a Russian vowel.
+        if c == 0x0301 && before != 0 {
+            continue
+        }
+        let lower: u32 = if c >= 0x0410 && c <= 0x042F { c + 32 } else if c == 0x0401 { 0x0451 } else { c }
+        if (lower < 0x0430 || lower > 0x044F) && lower != 0x0451 {
+            std.text.push_char(mut out, std.text.Char(c))
+            before = 0
+            continue
+        }
+        rom_put(mut out, russian_letter(lower, before), codes, at, at + 1)
+        before = lower
+    }
+    out
+}
+
+/// Joins a decomposed ё or й into one code.
+priv fn russian_compose(codes: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in codes {
+        let last: u32 = if out.is_empty() { 0 } else { out[out.len() - 1] }
+        let joined: u32 = match (last, c) {
+            (0x0435, 0x0308) => 0x0451,
+            (0x0415, 0x0308) => 0x0401,
+            (0x0438, 0x0306) => 0x0439,
+            (0x0418, 0x0306) => 0x0419,
+            _ => 0,
+        }
+        if joined != 0 {
+            out[out.len() - 1] = joined
+        } else {
+            out.push(c)
+        }
+    }
+    out
+}
+
+/// The Latin spelling of a lowercase letter that follows `before`.
+priv fn russian_letter(c: u32, before: u32) -> str {
+    // After ж ч ш, ё is said and typed "o"; ещё is usually "esche".
+    let hushed = before == 0x0436 || before == 0x0447 || before == 0x0448
+    match c {
+        0x0430 => "a",
+        0x0431 => "b",
+        0x0432 => "v",
+        0x0433 => "g",
+        0x0434 => "d",
+        // семья is "semya", but объезд is "obyezd".
+        0x0435 => if before == 0x044A || before == 0x044C { "ye" } else { "e" },
+        0x0451 => if hushed { "o" } else if before == 0x0449 { "e" } else { "yo" },
+        0x0436 => "zh",
+        0x0437 => "z",
+        0x0438 => "i",
+        // The ending -ий is "iy", not "ii".
+        0x0439 => "y",
+        0x043A => "k",
+        0x043B => "l",
+        0x043C => "m",
+        0x043D => "n",
+        0x043E => "o",
+        0x043F => "p",
+        0x0440 => "r",
+        0x0441 => "s",
+        0x0442 => "t",
+        0x0443 => "u",
+        0x0444 => "f",
+        0x0445 => "h",
+        0x0446 => "ts",
+        0x0447 => "ch",
+        0x0448 => "sh",
+        0x0449 => "sch",
+        0x044B => "y",
+        0x044D => "e",
+        0x044E => "yu",
+        0x044F => "ya",
+        _ => "",
+    }
+}

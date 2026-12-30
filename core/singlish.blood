@@ -1,0 +1,144 @@
+namespace pippo
+
+// Sinhala to Latin letters, the way Singlish is typed in chat.
+
+/// Words the rules would misspell. Keys carry no joiners.
+priv const SINGLISH_WORDS: str = " මම=mama ඔයා=oya අපි=api එයා=eya ඔව්=ow නෑ=naa නැහැ=naha හරි=hari මොකද=mokada මොකක්=mokak කොහොමද=kohomada කොහෙද=koheda අද=ada හෙට=heta ඊයේ=iye හොඳ=honda හොඳයි=hondai ස්තූතියි=sthuthi ආයුබෝවන්=ayubowan ලංකාව=lankawa සිංහල=sinhala "
+
+/// English words in Sinhala spelling.
+priv const SINGLISH_LOANS: str = " ඔෆිස්=office මීටින්=meeting කෝල්=call මැසේජ්=message ඊමේල්=email ෆෝන්=phone මොබයිල්=mobile ලැප්ටොප්=laptop කොම්පියුටර්=computer ටයිම්=time ප්ලීස්=please සොරි=sorry තෑන්ක්=thank තෑන්ක්ස්=thanks ඕකේ=okay හලෝ=hello බායි=bye ප්රොජෙක්ට්=project රිපෝට්=report ෆයිල්=file ලින්ක්=link ගෲප්=group ටීම්=team මැනේජර්=manager ස්කූල්=school කොලේජ්=college ක්ලාස්=class එක්සෑම්=exam ටෙස්ට්=test ඩොක්ටර්=doctor හොස්පිටල්=hospital ට්රේන්=train බස්=bus ටිකට්=ticket ස්ටේෂන්=station මාකට්=market ඔන්ලයින්=online ඕඩර්=order පේමන්ට්=payment බැංක්=bank එකවුන්ට්=account පාස්වර්ඩ්=password අප්ඩේට්=update ඩවුන්ලෝඩ්=download අප්ලෝඩ්=upload ඉන්ටනෙට්=internet වීඩියෝ=video ෆොටෝ=photo ගේම්=game මූවි=movie පාටි=party වීකෙන්ඩ්=weekend සන්ඩේ=Sunday මන්ඩේ=Monday ප්ලෑන්=plan කැන්සල්=cancel කන්ෆර්ම්=confirm චෙක්=check සෙන්ඩ්=send ෂෙයා=share ස්ටාට්=start ප්රොබ්ලම්=problem ෆ්රී=free බිසි=busy ලේට්=late සර්=sir "
+
+/// `text` with its Sinhala words and full stops in Latin script.
+pub fn sinhala_text(text: str) -> str {
+    let out = ""
+    let word: Vec<u32> = []
+    for c in text.chars() {
+        let code: u32 = c
+        if code == 0x200C || code == 0x200D {
+            continue
+        }
+        if code >= 0x0D80 && code <= 0x0DF3 && !(code >= 0x0DE6 && code <= 0x0DEF) {
+            singlish_add(mut word, code)
+            continue
+        }
+        singlish_flush(mut out, mut word)
+        if code == 0x0DF4 {
+            out = out.trim_end().clone()
+            out.push(".")
+        } else if code >= 0x0DE6 && code <= 0x0DEF {
+            out.push("${code - 0x0DE6}")
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    singlish_flush(mut out, mut word)
+    out
+}
+
+/// Adds a sign, joining vowel signs that arrive in parts.
+priv fn singlish_add(mut word: Vec<u32>, c: u32) {
+    let before = if word.is_empty() { 0u32 } else { word[word.len() - 1] }
+    let whole: u32 = if before == 0x0DD9 && c == 0x0DCA {
+        0x0DDA
+    } else if before == 0x0DD9 && c == 0x0DCF {
+        0x0DDC
+    } else if before == 0x0DD9 && c == 0x0DDF {
+        0x0DDE
+    } else if before == 0x0DDC && c == 0x0DCA {
+        0x0DDD
+    } else {
+        0
+    }
+    if whole != 0 {
+        let last = word.len() - 1
+        word[last] = whole
+    } else {
+        word.push(c)
+    }
+}
+
+priv fn singlish_flush(mut out: str, mut word: Vec<u32>) {
+    if word.is_empty() {
+        return
+    }
+    let key = ""
+    for c in word {
+        std.text.push_char(mut key, std.text.Char(c))
+    }
+    out.push(indic_known(SINGLISH_WORDS, key) ?? indic_known(SINGLISH_LOANS, key) ?? singlish_spell(word))
+    word.clear()
+}
+
+priv fn singlish_consonant(c: u32) -> str {
+    match c {
+        0x0D9A | 0x0D9B => "k",
+        0x0D9C | 0x0D9D => "g",
+        0x0D9E => "n",
+        0x0D9F => "ng",
+        0x0DA0 | 0x0DA1 => "ch",
+        0x0DA2 | 0x0DA3 => "j",
+        0x0DA4 | 0x0DA5 => "gn",
+        0x0DA6 => "nj",
+        0x0DA7 | 0x0DA8 => "t",
+        0x0DA9 | 0x0DAA => "d",
+        0x0DAB | 0x0DB1 => "n",
+        0x0DAC | 0x0DB3 => "nd",
+        0x0DAD | 0x0DAE => "th",
+        0x0DAF | 0x0DB0 => "d",
+        0x0DB4 | 0x0DB5 => "p",
+        0x0DB6 | 0x0DB7 => "b",
+        0x0DB8 => "m",
+        0x0DB9 => "mb",
+        0x0DBA => "y",
+        0x0DBB => "r",
+        0x0DBD | 0x0DC5 => "l",
+        0x0DC0 => "w",
+        0x0DC1 | 0x0DC2 => "sh",
+        0x0DC3 => "s",
+        0x0DC4 => "h",
+        0x0DC6 => "f",
+        _ => "",
+    }
+}
+
+/// A vowel letter or vowel sign.
+priv fn singlish_vowel(c: u32) -> str {
+    match c {
+        0x0D85 | 0x0D86 | 0x0DCF => "a",
+        0x0D87 | 0x0D88 | 0x0DD0 | 0x0DD1 => "ae",
+        0x0D89 | 0x0D8A | 0x0DD2 | 0x0DD3 => "i",
+        0x0D8B | 0x0D8C | 0x0DD4 | 0x0DD6 => "u",
+        0x0D8D | 0x0DD8 | 0x0DF2 => "ru",
+        0x0D91 | 0x0D92 | 0x0DD9 | 0x0DDA => "e",
+        0x0D93 | 0x0DDB => "ai",
+        0x0D94 | 0x0D95 | 0x0DDC | 0x0DDD => "o",
+        0x0D96 | 0x0DDE => "au",
+        _ => "",
+    }
+}
+
+/// Sinhala writes every vowel it says, bar the "a" a consonant carries.
+priv fn singlish_spell(word: Vec<u32>) -> str {
+    let out = ""
+    let inherent = false
+    for c in word {
+        let consonant = singlish_consonant(c)
+        let vowel = singlish_vowel(c)
+        let sign = c == 0x0DCA || (c >= 0x0DCF && c <= 0x0DF3)
+        if inherent && !sign {
+            out.push("a")
+        }
+        inherent = !consonant.is_empty()
+        out.push(consonant)
+        out.push(vowel)
+        if c == 0x0D82 || c == 0x0D81 {
+            out.push("n")
+        } else if c == 0x0D83 {
+            out.push("h")
+        }
+    }
+    if inherent {
+        out.push("a")
+    }
+    out
+}

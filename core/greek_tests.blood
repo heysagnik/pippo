@@ -1,0 +1,23 @@
+namespace pippo
+
+priv fn greek_check(pairs: Vec<(str, str)>) -> Vec<str> {
+    let wrong: Vec<str> = []
+    for pair in pairs {
+        let (from, want) = pair
+        let got = greek_text(from)
+        if got != want {
+            wrong.push("$from: $got, not $want")
+        }
+    }
+    wrong
+}
+
+test "Greek letters and digraphs" {
+    let wrong = greek_check([("καλημέρα", "kalimera"), ("ευχαριστώ", "efxaristo"), ("αύριο", "avrio"), ("ουρανός", "ouranos"), ("μπάλα", "bala"), ("λάμπα", "lampa"), ("ντομάτα", "domata"), ("πέντε", "pente"), ("αγγελία", "angelia"), ("ψυχή", "psyxi"), ("ξέρω", "ksero"), ("γάιδαρος", "gaidaros"), ("Μαΐου", "Maiou"), ("άυπνος", "aypnos")])
+    assert wrong == []
+}
+
+test "Greek capitals, punctuation, marks and other text" {
+    let wrong = greek_check([("Θα ΘΑ Θ", "Tha THA Th"), ("Ψωμί ΨΩΜΙ", "Psomi PSOMI"), ("Ουρανός ΟΥΡΑΝΟΣ", "Ouranos OURANOS"), ("Μπαμπά", "Bampa"), ("Τι κάνεις; ok;", "Ti kaneis? ok;"), ("κα\u{301}τι", "kati"), ("Send it, café 👍", "Send it, café 👍"), ("", "")])
+    assert wrong == []
+}

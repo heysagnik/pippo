@@ -1,0 +1,169 @@
+namespace pippo
+
+// Answers the app's calls with the Windows host and the other threads.
+
+priv fn host_text(buffer: [u8], len: u64) -> str {
+    std.text.from_utf8_slice(buffer[0..len]) ?? ""
+}
+
+priv fn host_window(hwnd: u64) -> PasteWindow needs { NativeHost } {
+    let class_name = Vec.filled<u8>(1024, 0)
+    let process = Vec.filled<u8>(1024, 0)
+    let class_len = NativeHost.window_class(hwnd, mut class_name.items.slice_mut(0, 1024)).to_u64()
+    let process_len = NativeHost.process_name(hwnd, mut process.items.slice_mut(0, 1024)).to_u64()
+    paste_window(hwnd != 0, host_text(class_name.view_of(), class_len), host_text(process.view_of(), process_len))
+}
+
+priv fn host_process(hwnd: u64) -> str needs { NativeHost } {
+    let process = Vec.filled<u8>(1024, 0)
+    let len = NativeHost.process_name(hwnd, mut process.items.slice_mut(0, 1024)).to_u64()
+    host_text(process.view_of(), len).clone()
+}
+
+/// Room for the longest answer about a control.
+priv const HOST_FIELD_BYTES: u64 = 36000
+
+priv fn host_field() -> FieldState needs { NativeHost } {
+    let buffer = Vec.filled<u8>(HOST_FIELD_BYTES, 0)
+    let before: std.ffi.CSize = std.ffi.CSize.from_u64(0)
+    let selected: std.ffi.CSize = std.ffi.CSize.from_u64(0)
+    match NativeHost.field_take(mut buffer.items.slice_mut(0, HOST_FIELD_BYTES), mut before, mut selected) {
+        0 => .Busy,
+        1 => .Clear,
+        2 => {
+            let from = before.to_u64()
+            let to = from + selected.to_u64()
+            let text = buffer.view_of()
+            let end = to
+            while end < HOST_FIELD_BYTES && text[end] != 0 {
+                end += 1
+            }
+            .Caret {
+                before: host_text(text[0..from], from).clone(),
+                selected: host_text(text[from..to], to - from).clone(),
+                after: host_text(text[to..end], end - to).clone(),
+            }
+        },
+        3 => .NoCaret,
+        _ => .Gone,
+    }
+}
+/// Samples in one report of loudness, 10 ms of them.
+priv const HOST_LEVEL_SAMPLES: u64 = 160
+
+/// Reports how loud `samples` are, a few at a time.
+priv fn host_levels(samples: [f32], events: std.sync.Channel<UiMsg>) {
+    let from: u64 = 0
+    while from < samples.len() {
+        let to = std.num.min<u64>(from + HOST_LEVEL_SAMPLES, samples.len())
+        let power: f32 = 0.0
+        for at in from..to {
+            power += samples[at] * samples[at]
+        }
+        let _ = events.try_send(.Level { power, samples: to - from })
+        from = to
+    }
+}
+
+priv fn host_desk(call: DeskCall, jobs: std.sync.Channel<AsrJob>, done: std.sync.Channel<AsrDone>, events: std.sync.Channel<UiMsg>) -> DeskReply needs { NativeHost } {
+    match call {
+        .Now => .Num(NativeHost.now_ms()),
+        .Rehook => {
+            NativeHost.rehook()
+            .Unit
+        },
+        .NextKey => .Key(poll_key()),
+        .KeysDropped => .Num(NativeHost.keys_dropped().to_u64()),
+        .MousePresses => .Num(NativeHost.mouse_presses().to_u64()),
+        .OtherPresses => .Num(NativeHost.other_presses().to_u64()),
+        .ArmMask { vk } => {
+            NativeHost.arm_mask(vk)
+            .Unit
+        },
+        .KeyDown { vk } => .Flag(NativeHost.key_down(vk) != 0),
+        .Bind { slot, shortcut } => {
+            // A modifier alone still reaches the app.
+            NativeHost.bind(if slot == .Dictation { 0 } else { 1 }, if key_is_modifier(shortcut.vk) { 0 } else { shortcut.vk }, shortcut.modifier_bits())
+            .Unit
+        },
+        .TakeEscape { on } => {
+            NativeHost.take_escape(if on { 1 } else { 0 })
+            .Unit
+        },
+        .Capture { on } => {
+            NativeHost.capture(if on { 1 } else { 0 })
+            .Unit
+        },
+        .Recorded { slot, step } => {
+            let _ = events.try_send(.Recorded { slot, step: step.clone() })
+            .Unit
+        },
+        .ModifiersHeld => .Flag(NativeHost.modifiers_held() != 0),
+        .SendPaste => .Flag(NativeHost.send_paste() == 0),
+        .Foreground => .Num(NativeHost.foreground()),
+        .Window { hwnd } => .Window(host_window(hwnd)),
+        .WindowElevated { hwnd } => .Flag(NativeHost.window_elevated(hwnd) != 0),
+        .FocusWindow { hwnd } => .Flag(NativeHost.focus_window(hwnd) != 0),
+        .ClipboardSeq => .Num(NativeHost.clipboard_seq().to_u64()),
+        .ClipboardSnapshot => .Flag(NativeHost.clipboard_snapshot() == 0),
+        .ClipboardSet { text } => {
+            let bytes = std.bytes.of_str(text)
+            .Num(NativeHost.clipboard_set(bytes.view_of()).to_u64())
+        },
+        .ClipboardRestore { expected_seq } => {
+            let _ = NativeHost.clipboard_restore(expected_seq)
+            .Unit
+        },
+        .Sound { sounds, ending } => {
+            NativeHost.sound(host_sound(sounds.kind), if ending { 1 } else { 0 }, sounds.volume)
+            .Unit
+        },
+        .Quiet { others, percent } => {
+            NativeHost.quiet(match others { .Nothing => 0, .Lower => 1, .Mute => 2 }, percent)
+            .Unit
+        },
+        .Listening { on } => {
+            NativeHost.show_listening(if on { 1 } else { 0 })
+            let _ = events.try_send(.Listening(on))
+            .Unit
+        },
+        .MicOpen => .Flag(NativeHost.mic_open() == 0),
+        .MicClose => {
+            NativeHost.mic_close()
+            .Unit
+        },
+        // 3: failed and retrying.
+        .MicFailed => .Flag(NativeHost.mic_state() == 3),
+        .MicRead => {
+            let samples = Vec.filled<f32>(480, 0.0)
+            let end_ms: u64 = 0
+            let n = NativeHost.mic_read(mut samples.items.slice_mut(0, 480), mut end_ms).to_u64()
+            host_levels(samples.view_of()[0..n], events)
+            .Audio { samples: samples.slice(0, n), end_ms }
+        },
+        .Submit { job } => .Flag(jobs.try_send(AsrJob { job: job.job, audio: job.audio.clone() }).is_ok()),
+        .Poll => .Done(done.try_recv().ok()),
+        .FieldLook { hwnd } => {
+            NativeHost.field_look(hwnd)
+            .Unit
+        },
+        .FieldCaret { reach } => {
+            NativeHost.field_caret(reach.to_u32())
+            .Unit
+        },
+        .FieldDrop => {
+            NativeHost.field_drop()
+            .Unit
+        },
+        .FieldTake => .Field(host_field()),
+        .KeyChar { vk, scan, shift } => .Num(NativeHost.key_char(vk, scan, if shift { 1 } else { 0 }).to_u64()),
+        .Corrected { corrections } => {
+            let _ = events.try_send(.Corrected(corrections.clone()))
+            .Unit
+        },
+        .Delivered { heard, hwnd } => {
+            let _ = events.try_send(.Delivered { heard: heard.clone(), app: host_process(hwnd) })
+            .Unit
+        },
+    }
+}

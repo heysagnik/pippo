@@ -1,0 +1,14 @@
+namespace pippo
+
+// Punjabi to Latin letters, spelled the way it is typed in chat.
+
+/// Words the rules would misspell. Keys carry no nukta.
+priv const PUNJABI_WORDS: str = " ਸਹਿਰ=shehar ਹੈ=hai ਹਾਂ=haan ਹਨ=han ਸੀ=si ਨਹੀਂ=nahi ਕੀ=ki ਕਿ=ki ਮੈਂ=main ਤੂੰ=tu ਤੁਸੀਂ=tusi ਅਸੀਂ=asi ਵਿੱਚ=vich ਵਿਚ=vich ਤੇ=te ਨੂੰ=nu ਦਾ=da ਦੀ=di ਦੇ=de ਤੋਂ=ton ਨਾਲ=naal ਬਹੁਤ=bahut ਕਿਵੇਂ=kiven ਕਿੱਥੇ=kithe ਇੱਥੇ=ithe ਅੱਜ=ajj ਕੱਲ੍ਹ=kal ਠੀਕ=theek ਅੱਛਾ=accha ਹਾਂਜੀ=haanji ਜੀ=ji ਸਤਿ=sat ਸ੍ਰੀ=sri ਅਕਾਲ=akal ਪੰਜਾਬ=Punjab ਪੰਜਾਬੀ=Punjabi "
+
+/// English words in Punjabi spelling.
+priv const PUNJABI_LOANS: str = " ਆਫਿਸ=office ਮੀਟਿੰਗ=meeting ਕਾਲ=call ਮੈਸੇਜ=message ਈਮੇਲ=email ਫੋਨ=phone ਮੋਬਾਈਲ=mobile ਲੈਪਟਾਪ=laptop ਕੰਪਿਊਟਰ=computer ਟਾਈਮ=time ਪਲੀਜ=please ਸੌਰੀ=sorry ਥੈਂਕ=thank ਥੈਂਕਸ=thanks ਓਕੇ=okay ਹੈਲੋ=hello ਬਾਏ=bye ਪ੍ਰੋਜੈਕਟ=project ਰਿਪੋਰਟ=report ਫਾਈਲ=file ਲਿੰਕ=link ਗਰੁੱਪ=group ਟੀਮ=team ਮੈਨੇਜਰ=manager ਸਕੂਲ=school ਕਾਲਜ=college ਕਲਾਸ=class ਇਗਜਾਮ=exam ਟੈਸਟ=test ਡਾਕਟਰ=doctor ਹਸਪਤਾਲ=hospital ਟ੍ਰੇਨ=train ਬੱਸ=bus ਟਿਕਟ=ticket ਸਟੇਸਨ=station ਮਾਰਕੀਟ=market ਔਨਲਾਈਨ=online ਆਰਡਰ=order ਪੇਮੈਂਟ=payment ਬੈਂਕ=bank ਅਕਾਊਂਟ=account ਪਾਸਵਰਡ=password ਅੱਪਡੇਟ=update ਡਾਊਨਲੋਡ=download ਅੱਪਲੋਡ=upload ਇੰਟਰਨੈੱਟ=internet ਵੀਡੀਓ=video ਫੋਟੋ=photo ਗੇਮ=game ਮੂਵੀ=movie ਪਾਰਟੀ=party ਵੀਕੈਂਡ=weekend ਸੰਡੇ=Sunday ਮੰਡੇ=Monday ਪਲਾਨ=plan ਕੈਂਸਲ=cancel ਕਨਫਰਮ=confirm ਚੈੱਕ=check ਸੈਂਡ=send ਸੇਅਰ=share ਸਟਾਰਟ=start ਪ੍ਰਾਬਲਮ=problem ਫਰੀ=free ਬਿਜੀ=busy ਲੇਟ=late ਸਰ=sir "
+
+/// `text` with its Punjabi words, digits and full stops in Latin script.
+pub fn punjabi_text(text: str) -> str {
+    indic_text(text, .Gurmukhi, PUNJABI_WORDS, PUNJABI_LOANS, "ਾਂ=an")
+}

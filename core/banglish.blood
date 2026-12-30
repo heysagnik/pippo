@@ -1,0 +1,291 @@
+namespace pippo
+
+// Bengali to Latin letters, spelled the way it is typed in chat.
+
+/// Words the rules would misspell. Nukta letters are stored decomposed.
+priv const BANGLA_WORDS: str = " আমি=ami তুমি=tumi সব=sob খুব=khub হিসাব=hisab জবাব=jobab ভাল=bhalo বড়=boro ছোট=choto কত=koto যত=joto তত=toto এত=eto অত=oto মত=moto হল=holo করল=korlo বলল=bollo গেল=gelo এল=elo দিল=dilo নিল=nilo কেন=keno যেন=jeno হেন=heno আছ=acho এখন=ekhon তখন=tokhon কখন=kokhon যখন=jokhon দরকার=dorkar সরকার=sorkar সময়=somoy সকাল=sokal সন্ধ্যা=sondha বিশ্বাস=bishwas বন্ধু=bondhu হ্যাঁ=hyan আচ্ছা=accha ঠিক=thik এক=ek দেখা=dekha এখানে=ekhane ওখানে=okhane কোথায়=kothay বাংলা=bangla বাংলাদেশ=bangladesh কলকাতা=Kolkata ঢাকা=Dhaka "
+
+/// English words as the models write them; they take Bengali case endings.
+priv const BANGLA_LOANS: str = " অফিস=office আফিস=office মিটিং=meeting কল=call মেসেজ=message ম্যাসেজ=message ইমেল=email ইমেইল=email মেইল=mail ফোন=phone মোবাইল=mobile ল্যাপটপ=laptop কম্পিউটার=computer টাইম=time প্লিজ=please প্লীজ=please সরি=sorry থ্যাঙ্ক=thank থ্যাংক=thank থ্যাংকস=thanks ইউ=you ওকে=okay হ্যালো=hello হাই=hi বাই=bye প্রজেক্ট=project প্রোজেক্ট=project রিপোর্ট=report ফাইল=file লিংক=link লিঙ্ক=link গ্রুপ=group টিম=team ম্যানেজার=manager ক্লায়েন্ট=client বস=boss স্কুল=school কলেজ=college ক্লাস=class এক্সাম=exam টেস্ট=test ডাক্তার=doctor হসপিটাল=hospital ট্রেন=train বাস=bus টিকিট=ticket স্টেশন=station মার্কেট=market শপিং=shopping অনলাইন=online অর্ডার=order পেমেন্ট=payment ব্যাংক=bank ব্যাঙ্ক=bank অ্যাকাউন্ট=account একাউন্ট=account পাসওয়ার্ড=password আপডেট=update ডাউনলোড=download আপলোড=upload ইন্টারনেট=internet ভিডিও=video ফটো=photo গেম=game মুভি=movie পার্টি=party উইকেন্ড=weekend সানডে=Sunday মানডে=Monday টিউসডে=Tuesday ওয়েডনেসডে=Wednesday থার্সডে=Thursday ফ্রাইডে=Friday স্যাটারডে=Saturday ডিনার=dinner লাঞ্চ=lunch ব্রেকফাস্ট=breakfast প্ল্যান=plan ক্যান্সেল=cancel ক্যানসেল=cancel কনফার্ম=confirm চেক=check সেন্ড=send শেয়ার=share স্টার্ট=start স্টপ=stop প্রবলেম=problem প্রব্লেম=problem ইস্যু=issue ফ্রি=free বিজি=busy লেট=late স্যার=sir ম্যাম=ma'am ডেডলাইন=deadline প্রেজেন্টেশন=presentation ইন্টারভিউ=interview স্যালারি=salary অ্যাপ=app ওয়েবসাইট=website সার্ভার=server কোড=code বাগ=bug ডেটা=data ডাটা=data ডিলিট=delete সেভ=save স্ক্রিন=screen ব্যাটারি=battery চার্জ=charge বাইক=bike ড্রাইভার=driver হোটেল=hotel রুম=room বুক=book ডকুমেন্ট=document শিডিউল=schedule রিমাইন্ডার=reminder ওটিপি=OTP "
+
+/// Endings written apart from an English word: "office e", "file ta".
+priv const BANGLA_ENDINGS: str = "গুলো=gulo|টাতে=ta te|টার=tar|টায়=tay|টা=ta|টি=ti|তে=e|ের=er|কে=ke|ে=e|য়=e|র=er"
+
+/// `text` with its Bengali words, digits and full stops in Latin script.
+pub fn bangla_text(text: str) -> str {
+    let out = ""
+    let word: Vec<u32> = []
+    for c in text.chars() {
+        let code: u32 = c
+        if bangla_is_letter(code) {
+            bangla_add(mut word, code)
+            continue
+        }
+        bangla_flush(mut out, mut word)
+        if code == 0x0964 || code == 0x0965 {
+            out = out.trim_end().clone()
+            out.push(".")
+        } else if code >= 0x09E6 && code <= 0x09EF {
+            out.push("${code - 0x09E6}")
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    bangla_flush(mut out, mut word)
+    out
+}
+
+/// Bengali signs that make up words, and the joiners between them.
+priv fn bangla_is_letter(c: u32) -> bool {
+    (c >= 0x0980 && c <= 0x09E3) || c == 0x200C || c == 0x200D
+}
+
+/// Adds a sign, splitting nukta letters, joining two-part vowels and dropping
+/// joiners.
+priv fn bangla_add(mut word: Vec<u32>, c: u32) {
+    let after_e = !word.is_empty() && word[word.len() - 1] == 0x09C7
+    if after_e && (c == 0x09BE || c == 0x09D7) {
+        let last = word.len() - 1
+        word[last] = if c == 0x09BE { 0x09CB } else { 0x09CC }
+        return
+    }
+    let base: u32 = match c {
+        0x09DC => 0x09A1,
+        0x09DD => 0x09A2,
+        0x09DF => 0x09AF,
+        _ => 0,
+    }
+    if base != 0 {
+        word.push(base)
+        word.push(0x09BC)
+    } else if c != 0x200C && c != 0x200D {
+        word.push(c)
+    }
+}
+
+priv fn bangla_flush(mut out: str, mut word: Vec<u32>) {
+    if word.is_empty() {
+        return
+    }
+    let written = ""
+    for c in word {
+        std.text.push_char(mut written, std.text.Char(c))
+    }
+    out.push(indic_known(BANGLA_WORDS, written) ?? bangla_loan(written) ?? bangla_spell(word))
+    word.clear()
+}
+
+priv fn bangla_loan(word: str) -> Option<str> {
+    if indic_known(BANGLA_LOANS, word) is .Some(english) {
+        return .Some(english.clone())
+    }
+    for entry in BANGLA_ENDINGS.split("|") {
+        let pair = entry.split("=")
+        if word.ends_with(pair[0]) && indic_known(BANGLA_LOANS, word[0..word.len() - pair[0].len()]) is .Some(english) {
+            return .Some("$english ${pair[1]}")
+        }
+    }
+    .None
+}
+
+/// A consonant with its vowel, or a vowel on its own.
+priv struct Akshar {
+    /// The consonant's letter; 0 for a vowel on its own.
+    letter: u32 = 0
+    nukta: bool = false
+    /// The sign or letter of the vowel; 0 for the inherent "o".
+    vowel: u32 = 0
+    /// No vowel: a hasanta, or an inherent "o" that is not said.
+    bare: bool = false
+    /// Joined to the consonant before it by a hasanta.
+    joined: bool = false
+    anusvara: bool = false
+    visarga: bool = false
+}
+
+priv fn bangla_consonant(part: Akshar) -> str {
+    if part.nukta {
+        match part.letter {
+            0x09A1 => return "r",
+            0x09A2 => return "rh",
+            0x09AF => return "y",
+            _ => {},
+        }
+    }
+    match part.letter {
+        0x0995 => "k",
+        0x0996 => "kh",
+        0x0997 => "g",
+        0x0998 => "gh",
+        0x0999 => "ng",
+        0x099A | 0x099B => "ch",
+        0x099C | 0x09AF => "j",
+        0x099D => "jh",
+        0x099E | 0x09A3 | 0x09A8 => "n",
+        0x099F | 0x09A4 | 0x09CE => "t",
+        0x09A0 | 0x09A5 => "th",
+        0x09A1 | 0x09A6 => "d",
+        0x09A2 | 0x09A7 => "dh",
+        0x09AA => "p",
+        0x09AB => "f",
+        0x09AC => "b",
+        0x09AD => "bh",
+        0x09AE => "m",
+        0x09B0 => "r",
+        0x09B2 => "l",
+        0x09B6 | 0x09B7 => "sh",
+        0x09B8 => "s",
+        0x09B9 => "h",
+        _ => "",
+    }
+}
+
+priv fn bangla_parse(word: Vec<u32>) -> Vec<Akshar> {
+    let out: Vec<Akshar> = []
+    for c in word {
+        if (c >= 0x0995 && c <= 0x09B9) || c == 0x09CE {
+            let joined = !out.is_empty() && out[out.len() - 1].bare
+            out.push(Akshar { letter: c, joined, bare: c == 0x09CE })
+        } else if c >= 0x0985 && c <= 0x0994 {
+            out.push(Akshar { vowel: c })
+        } else if !out.is_empty() {
+            let last = out.len() - 1
+            match c {
+                0x09BC => out[last].nukta = true,
+                0x09CD => out[last].bare = true,
+                0x0982 => out[last].anusvara = true,
+                0x0983 => out[last].visarga = true,
+                0x09BE | 0x09BF | 0x09C0 | 0x09C1 | 0x09C2 | 0x09C3 | 0x09C7 | 0x09C8 | 0x09CB | 0x09CC => out[last].vowel = c,
+                _ => {},
+            }
+        }
+    }
+    out
+}
+
+/// Whether the last consonant's inherent vowel is said, as in "golpo", "jabo"
+/// and "korcho".
+priv fn bangla_keeps_last(parts: Vec<Akshar>) -> bool {
+    let last = parts.len() - 1
+    let end = parts[last]
+    let before = parts[last - 1]
+    if end.joined || before.anusvara || before.visarga || before.vowel == 0x09C3 {
+        return true
+    }
+    match end.letter {
+        0x09B9 | 0x09AC => true,
+        0x09A1 | 0x09A2 => end.nukta,
+        0x099B => before.letter != 0 && before.vowel == 0,
+        0x09B2 => before.letter == 0x099B && before.vowel == 0x09BF,
+        _ => false,
+    }
+}
+
+/// Silences the inherent vowels Bengali does not say: the last one, and those
+/// before a verb ending or the plural "ra".
+priv fn bangla_drop_vowels(mut parts: Vec<Akshar>) {
+    if parts.len() < 2 {
+        return
+    }
+    let last = parts.len() - 1
+    if parts[last].vowel == 0 && !parts[last].anusvara && !parts[last].visarga && !bangla_keeps_last(parts) {
+        parts[last].bare = true
+    }
+    let at = last
+    while at > 1 {
+        at -= 1
+        let here = parts[at]
+        let next = parts[at + 1]
+        let ending = match next.letter {
+            0x099B | 0x09AC | 0x09B2 | 0x09A4 => true,
+            0x09B0 => next.vowel == 0x09BE,
+            _ => false,
+        }
+        if ending && !next.bare && !next.joined && here.letter != 0 && !here.nukta && here.vowel == 0 && !here.bare && !here.joined && !here.anusvara && !parts[at - 1].bare {
+            parts[at].bare = true
+        }
+    }
+}
+
+priv fn bangla_vowel(vowel: u32) -> str {
+    match vowel {
+        0 | 0x0985 => "o",
+        0x0986 | 0x09BE => "a",
+        0x0987 | 0x0988 | 0x09BF | 0x09C0 => "i",
+        0x0989 | 0x098A | 0x09C1 | 0x09C2 => "u",
+        0x098B | 0x09C3 => "ri",
+        0x098F | 0x09C7 => "e",
+        0x0990 | 0x09C8 => "oi",
+        0x0993 | 0x09CB => "o",
+        0x0994 | 0x09CC => "ou",
+        _ => "",
+    }
+}
+
+/// The consonant of `parts[at]` as its neighbours make it sound.
+priv fn bangla_sound(parts: Vec<Akshar>, at: u64) -> str {
+    let part = parts[at]
+    if part.letter == 0 {
+        return ""
+    }
+    let next = if at + 1 < parts.len() && parts[at + 1].joined { parts[at + 1].letter } else { 0 }
+    let previous = if part.joined { parts[at - 1].letter } else { 0 }
+    let medial = part.joined && at > 1
+    // ক্ষ is "kh", or "kkh" inside a word; জ্ঞ is "gy", or "gg".
+    if part.letter == 0x0995 && next == 0x09B7 {
+        return if at > 0 { "k" } else { "" }
+    }
+    if part.letter == 0x09B7 && previous == 0x0995 {
+        return "kh"
+    }
+    if part.letter == 0x099C && next == 0x099E {
+        return "g"
+    }
+    if part.letter == 0x099E && previous == 0x099C {
+        return if medial { "g" } else { "y" }
+    }
+    // য-ফলা and ব-ফলা double the consonant before them inside a word.
+    if part.letter == 0x09AF && !part.nukta && part.joined {
+        if previous == 0x09B0 {
+            return "j"
+        }
+        return if medial { bangla_consonant(parts[at - 1]) } else { "y" }
+    }
+    if part.letter == 0x09AC && part.joined && previous != 0x09AE && previous != 0x09AC {
+        return if medial { bangla_consonant(parts[at - 1]) } else { "" }
+    }
+    // "accha", not "achcha".
+    if part.letter == 0x099A && next == 0x099B {
+        return "c"
+    }
+    if part.letter == 0x0999 && next == 0x0997 {
+        return "n"
+    }
+    bangla_consonant(part)
+}
+
+priv fn bangla_spell(word: Vec<u32>) -> str {
+    let parts = bangla_parse(word)
+    bangla_drop_vowels(mut parts)
+    let out = ""
+    for at in 0..parts.len() {
+        let part = parts[at]
+        // ওয়া is said "wa": "khawa", "dewa".
+        let glide = at + 1 < parts.len() && parts[at + 1].letter == 0x09AF && parts[at + 1].nukta && parts[at + 1].vowel == 0x09BE
+        if part.vowel == 0x0993 && at > 0 && glide {
+            continue
+        }
+        let wa = part.nukta && part.letter == 0x09AF && part.vowel == 0x09BE && at > 0 && parts[at - 1].vowel == 0x0993
+        out.push(if wa { "w" } else { bangla_sound(parts, at) })
+        if !part.bare {
+            out.push(bangla_vowel(part.vowel))
+        }
+        if part.anusvara {
+            out.push("ng")
+        }
+        if part.visarga {
+            out.push(if at + 1 < parts.len() { bangla_consonant(parts[at + 1])[0..1] } else { "h" })
+        }
+    }
+    out
+}

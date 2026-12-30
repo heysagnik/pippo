@@ -1,0 +1,314 @@
+namespace pippo
+
+// The engine shared by the scripts laid out like Devanagari (Gurmukhi, Gujarati,
+// Odia, Assamese): a sign is known by its offset in its Unicode block.
+
+enum IndicScript {
+    Gurmukhi
+    Gujarati
+    Odia
+    Assamese
+}
+
+/// A consonant with its vowel, or a vowel on its own.
+priv struct IndicSound {
+    /// Offset of the consonant; 0 for a vowel on its own.
+    letter: u32 = 0
+    nukta: bool = false
+    /// Offset of the vowel's sign or letter; 0 for the inherent vowel.
+    vowel: u32 = 0
+    /// No vowel: a virama, or an inherent vowel that is not said.
+    bare: bool = false
+    /// Joined to the consonant before it by a virama.
+    joined: bool = false
+    /// Said twice, by the Gurmukhi addak.
+    doubled: bool = false
+    nasal: bool = false
+    visarga: bool = false
+}
+
+fn indic_base(script: IndicScript) -> u32 {
+    match script {
+        .Gurmukhi => 0x0A00,
+        .Gujarati => 0x0A80,
+        .Odia => 0x0B00,
+        .Assamese => 0x0980,
+    }
+}
+
+/// `text` with the words, digits and full stops of `script` in Latin script.
+/// `words` and `loans` are " native=latin " tables whose keys carry no nukta;
+/// `endings` is "native=latin|..." for case endings on English words.
+fn indic_text(text: str, script: IndicScript, words: str, loans: str, endings: str) -> str {
+    let base = indic_base(script)
+    let out = ""
+    let word: Vec<u32> = []
+    for c in text.chars() {
+        let code: u32 = c
+        if code == 0x200C || code == 0x200D {
+            continue
+        }
+        if code >= base && code <= base + 0x7F && !(code >= base + 0x66 && code <= base + 0x6F) && !(script is .Gurmukhi && code == 0x0A74) {
+            indic_add(mut word, base, code)
+            continue
+        }
+        indic_flush(mut out, mut word, script, words, loans, endings)
+        if code == 0x0964 || code == 0x0965 {
+            out = out.trim_end().clone()
+            out.push(".")
+        } else if code >= base + 0x66 && code <= base + 0x6F {
+            out.push("${code - base - 0x66}")
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    indic_flush(mut out, mut word, script, words, loans, endings)
+    out
+}
+
+/// Adds a sign, splitting single-code nukta letters and joining two-part vowels.
+priv fn indic_add(mut word: Vec<u32>, base: u32, c: u32) {
+    let at = c - base
+    if !word.is_empty() && word[word.len() - 1] == base + 0x47 && (at == 0x3E || at == 0x56 || at == 0x57) {
+        let last = word.len() - 1
+        word[last] = base + if at == 0x3E { 0x4B } else if at == 0x56 { 0x48 } else { 0x4C }
+        return
+    }
+    let split: u32 = match c {
+        0x09DC => 0x09A1,
+        0x09DD => 0x09A2,
+        0x09DF => 0x09AF,
+        0x0A33 => 0x0A32,
+        0x0A36 => 0x0A38,
+        0x0A59 => 0x0A16,
+        0x0A5A => 0x0A17,
+        0x0A5B => 0x0A1C,
+        0x0A5E => 0x0A2B,
+        0x0B5C => 0x0B21,
+        0x0B5D => 0x0B22,
+        _ => 0,
+    }
+    if split != 0 {
+        word.push(split)
+        word.push(base + 0x3C)
+    } else {
+        word.push(c)
+    }
+}
+
+priv fn indic_flush(mut out: str, mut word: Vec<u32>, script: IndicScript, words: str, loans: str, endings: str) {
+    if word.is_empty() {
+        return
+    }
+    let key = ""
+    for c in word {
+        if c != indic_base(script) + 0x3C {
+            std.text.push_char(mut key, std.text.Char(c))
+        }
+    }
+    out.push(indic_known(words, key) ?? indic_loan(loans, endings, key) ?? indic_spell(script, word))
+    word.clear()
+}
+
+fn indic_known(table: str, word: str) -> Option<str> {
+    let key = " $word="
+    try {
+        let from = table.find(key)? + key.len()
+        let rest = table[from..]
+        .Some(rest[0..rest.find(" ")?].clone())
+    } catch {
+        std.NotFound => .None,
+    }
+}
+
+priv fn indic_loan(loans: str, endings: str, word: str) -> Option<str> {
+    if indic_known(loans, word) is .Some(english) {
+        return .Some(english.clone())
+    }
+    for entry in endings.split("|") {
+        let pair = entry.split("=")
+        if pair.len() == 2 && word.ends_with(pair[0]) && indic_known(loans, word[0..word.len() - pair[0].len()]) is .Some(english) {
+            return .Some("$english ${pair[1]}")
+        }
+    }
+    .None
+}
+
+priv fn indic_parse(base: u32, word: Vec<u32>) -> Vec<IndicSound> {
+    let out: Vec<IndicSound> = []
+    let double = false
+    for c in word {
+        let at = c - base
+        // Assamese ra and wa sit outside the shared layout.
+        let consonant = (at >= 0x15 && at <= 0x39) || (at >= 0x58 && at <= 0x5F) || (base == 0x0980 && (at == 0x4E || at == 0x70 || at == 0x71)) || (base == 0x0B00 && at == 0x71) || (base == 0x0A00 && at == 0x75)
+        if consonant {
+            let joined = !out.is_empty() && out[out.len() - 1].bare
+            out.push(IndicSound { letter: at, joined, doubled: double, bare: base == 0x0980 && at == 0x4E })
+            double = false
+        } else if at >= 0x05 && at <= 0x14 {
+            out.push(IndicSound { vowel: at })
+        } else if base == 0x0A00 && at == 0x71 {
+            double = true
+        } else if !out.is_empty() {
+            let last = out.len() - 1
+            if at == 0x3C {
+                out[last].nukta = true
+            } else if at == 0x4D {
+                out[last].bare = true
+            } else if at >= 0x3E && at <= 0x4C {
+                out[last].vowel = at
+            } else if at == 0x01 || at == 0x02 || (base == 0x0A00 && at == 0x70) {
+                out[last].nasal = true
+            } else if at == 0x03 {
+                out[last].visarga = true
+            }
+        }
+    }
+    out
+}
+
+/// Silences the inherent vowels that are not said. Odia says all of them.
+priv fn indic_drop(script: IndicScript, mut parts: Vec<IndicSound>) {
+    if script is .Odia || parts.len() < 2 {
+        return
+    }
+    let assamese = script is .Assamese
+    let last = parts.len() - 1
+    let end = parts[last]
+    let before = parts[last - 1]
+    // Assamese: "golpo", "koribo", "deho". Others: "satya", "mitra".
+    let needed = if assamese {
+        end.joined || before.nasal || before.visarga || before.vowel == 0x43 || end.letter == 0x2C
+    } else {
+        end.joined && (end.letter == 0x2F || end.letter == 0x30 || end.letter == 0x35)
+    }
+    if end.vowel == 0 && !end.nasal && !end.visarga && !needed {
+        parts[last].bare = true
+    }
+    let at = last
+    while at > 1 {
+        at -= 1
+        let here = parts[at]
+        let next = parts[at + 1]
+        let free = here.letter != 0 && here.vowel == 0 && !here.bare && !here.joined && !here.nasal && !here.doubled && !parts[at - 1].bare && !next.bare && !next.joined && next.letter != 0
+        // Assamese only drops before verb endings: "korbo", "korse".
+        let ending = next.letter == 0x1B || next.letter == 0x2C || next.letter == 0x32 || next.letter == 0x24
+        let said = if assamese { !ending } else { next.vowel == 0 && at + 1 == last }
+        if free && !said {
+            parts[at].bare = true
+        }
+    }
+}
+
+priv fn indic_consonant(script: IndicScript, part: IndicSound) -> str {
+    let assamese = script is .Assamese
+    if part.nukta {
+        match part.letter {
+            0x15 => return "q",
+            0x16 => return "kh",
+            0x1C => return "z",
+            0x21 => return if script is .Odia { "d" } else { "r" },
+            0x22 => return "rh",
+            0x2B => return "f",
+            0x2F => return "y",
+            0x38 => return "sh",
+            _ => {},
+        }
+    }
+    match part.letter {
+        0x15 => "k",
+        0x16 => "kh",
+        0x17 => "g",
+        0x18 => "gh",
+        0x19 => "ng",
+        0x1A => if assamese { "s" } else { "ch" },
+        0x1B => if assamese { "s" } else { "chh" },
+        0x1C => "j",
+        0x1D => "jh",
+        0x1E | 0x23 | 0x28 => "n",
+        0x1F | 0x24 | 0x4E => "t",
+        0x20 | 0x25 => "th",
+        0x21 | 0x26 => "d",
+        0x22 | 0x27 => "dh",
+        0x2A => "p",
+        0x2B => "f",
+        0x2C => "b",
+        0x2D => "bh",
+        0x2E => "m",
+        0x2F => if assamese || script is .Odia { "j" } else { "y" },
+        0x30 | 0x70 => "r",
+        0x32 | 0x33 => "l",
+        0x35 => "v",
+        0x36 | 0x37 => if assamese { "x" } else { "sh" },
+        0x38 => if assamese { "x" } else { "s" },
+        0x39 => "h",
+        0x5C => "r",
+        0x5F | 0x75 => "y",
+        0x71 => "w",
+        _ => "",
+    }
+}
+
+/// How the vowel of `parts[at]` is written.
+priv fn indic_vowel(script: IndicScript, parts: Vec<IndicSound>, at: u64) -> str {
+    let part = parts[at]
+    let chat = script is .Gurmukhi || script is .Gujarati
+    let closed = chat && at + 2 == parts.len() && parts[at + 1].bare && !parts[at + 1].joined
+    let alone = part.letter == 0
+    match part.vowel {
+        0 => if script is .Assamese { "o" } else { "a" },
+        0x05 => if script is .Assamese { "o" } else { "a" },
+        0x06 => if chat && parts.len() > 1 { "aa" } else { "a" },
+        0x3E => if closed { "aa" } else { "a" },
+        0x07 | 0x3F => "i",
+        0x08 | 0x40 => if closed && !alone { "ee" } else { "i" },
+        0x09 | 0x41 => "u",
+        0x0A | 0x42 => if closed { "oo" } else { "u" },
+        0x0B | 0x43 => "ri",
+        0x0D | 0x0F | 0x45 | 0x47 => "e",
+        0x10 | 0x48 => if script is .Assamese { "oi" } else { "ai" },
+        0x11 | 0x13 | 0x49 | 0x4B => "o",
+        0x14 | 0x4C => if script is .Assamese { "ou" } else { "au" },
+        _ => "",
+    }
+}
+
+priv fn indic_spell(script: IndicScript, word: Vec<u32>) -> str {
+    let parts = indic_parse(indic_base(script), word)
+    indic_drop(script, mut parts)
+    let out = ""
+    for at in 0..parts.len() {
+        let part = parts[at]
+        let next = if at + 1 < parts.len() { parts[at + 1] } else { IndicSound {} }
+        let sound = indic_consonant(script, part)
+        if part.doubled && !sound.is_empty() {
+            out.push(sound[0..1])
+        }
+        if next.joined && part.letter == 0x15 && next.letter == 0x37 && script is .Assamese {
+            // ক্ষ is "kh".
+        } else if part.joined && part.letter == 0x37 && at > 0 && parts[at - 1].letter == 0x15 && script is .Assamese {
+            out.push("kh")
+        } else if next.joined && sound == "ch" && next.letter == 0x1B {
+            out.push("c")
+        } else if next.joined && part.letter == 0x1C && next.letter == 0x1E {
+            out.push("g")
+        } else if part.joined && part.letter == 0x1E && at > 0 && parts[at - 1].letter == 0x1C {
+            out.push("y")
+        } else {
+            out.push(sound)
+        }
+        if !part.bare {
+            out.push(indic_vowel(script, parts, at))
+        }
+        // Gujarati's final nasal "u" is not typed: "saru", "karvu".
+        let silent = script is .Gujarati && at + 1 == parts.len() && (part.vowel == 0x41 || part.vowel == 0x42)
+        if part.nasal && !silent {
+            let after = indic_consonant(script, next)
+            out.push(if script is .Assamese { "ng" } else if after == "p" || after == "b" || after == "bh" || after == "m" { "m" } else { "n" })
+        }
+        if part.visarga {
+            out.push("h")
+        }
+    }
+    out
+}

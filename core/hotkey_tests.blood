@@ -1,0 +1,240 @@
+namespace pippo
+
+priv fn hk_event(vk: u32, down: bool, at_ms: u64) -> KeyEvent {
+    KeyEvent { vk, scan: 0, down, injected_by_us: false, at_ms }
+}
+
+priv fn hk_press(mut s: HotkeyState, vk: u32, at_ms: u64) -> HotkeyAction {
+    hotkey_step(mut s, hk_event(vk, true, at_ms))
+}
+
+priv fn hk_lift(mut s: HotkeyState, vk: u32, at_ms: u64) -> HotkeyAction {
+    hotkey_step(mut s, hk_event(vk, false, at_ms))
+}
+
+priv fn hk(shortcut: Shortcut, mode: ShortcutMode) -> HotkeyState { HotkeyState.new(shortcut, mode, SHORTCUT_PASTE_LAST) }
+
+/// Presses and lets go within 50 ms, returning what each did.
+priv fn hk_tap(mut s: HotkeyState, vk: u32, at_ms: u64) -> (HotkeyAction, HotkeyAction) {
+    let down = hk_press(mut s, vk, at_ms)
+    (down, hk_lift(mut s, vk, at_ms + 50))
+}
+
+test "hotkey hold starts, repeats are quiet, release finishes" {
+    let s = hk(Shortcut {}, .HoldOrDoubleTap)
+    assert hk_press(mut s, 0xA4, 0) == .Start
+    assert hk_press(mut s, 0xA4, 30) == .None
+    assert hk_press(mut s, 0xA4, 60) == .None
+    assert hk_lift(mut s, 0xA4, 900) == .Finish
+    assert s.phase == .Idle
+}
+
+test "hotkey cancels on another key at any time and then passes the release" {
+    let s = hk(Shortcut {}, .HoldOrDoubleTap)
+    let _ = hk_press(mut s, 0xA4, 0)
+    assert hk_press(mut s, 0x09, 60000) == .Cancel
+    assert hk_press(mut s, 0x09, 60030) == .None
+    let _ = hk_lift(mut s, 0x09, 60040)
+    assert hk_press(mut s, 0xA4, 60050) == .None
+    assert hk_lift(mut s, 0xA4, 60100) == .None
+    assert hk_press(mut s, 0xA4, 60200) == .Start
+}
+
+test "hotkey does not start while another key is held" {
+    let s = hk(Shortcut {}, .HoldOrDoubleTap)
+    let _ = hk_press(mut s, 0xA2, 0)
+    assert hk_press(mut s, 0xA4, 10) == .None
+    let _ = hk_lift(mut s, 0xA2, 20)
+    assert hk_press(mut s, 0xA4, 30) == .None
+    assert hk_lift(mut s, 0xA4, 40) == .None
+    assert hk_press(mut s, 0xA4, 50) == .Start
+}
+
+test "hotkey ignores AltGr's fake Ctrl, Right Alt and our own events" {
+    let s = hk(Shortcut {}, .HoldOrDoubleTap)
+    let fake = KeyEvent { vk: 0xA2, scan: 0x21D, down: true, injected_by_us: false, at_ms: 0 }
+    assert hotkey_step(mut s, fake) == .None
+    assert hk_press(mut s, 0xA5, 1) == .None
+    let _ = hk_lift(mut s, 0xA5, 2)
+    assert hk_press(mut s, 0xA4, 3) == .Start
+    assert hotkey_step(mut s, fake) == .None
+    let ours = KeyEvent { vk: 0xE8, scan: 0, down: true, injected_by_us: true, at_ms: 4 }
+    assert hotkey_step(mut s, ours) == .None
+    assert hk_press(mut s, 0xA5, 5) == .Cancel
+}
+
+test "hotkey mouse button cancels early, is tolerated later" {
+    let s = hk(Shortcut {}, .HoldOrDoubleTap)
+    let _ = hk_press(mut s, 0xA4, 100)
+    assert hk_press(mut s, 0x01, 399) == .Cancel
+    assert hk_lift(mut s, 0xA4, 500) == .None
+    let _ = hk_press(mut s, 0xA4, 1000)
+    assert hk_press(mut s, 0x01, 1300) == .None
+    assert hk_lift(mut s, 0xA4, 1500) == .Finish
+}
+
+test "hotkey recovers lost releases" {
+    let s = hk(Shortcut {}, .HoldOrDoubleTap)
+    let _ = hk_press(mut s, 0xA4, 0)
+    assert hotkey_recover(mut s, 5000, { vk => vk == 0xA4 }) == .None
+    assert hotkey_recover(mut s, 5000, { _ => false }) == .Finish
+    assert hotkey_recover(mut s, 5000, { _ => false }) == .None
+    // A lost release of another key must not block the next press.
+    let _ = hk_press(mut s, 0x5B, 10)
+    assert hotkey_recover(mut s, 5000, { _ => false }) == .None
+    assert hk_press(mut s, 0xA4, 20) == .Start
+}
+
+test "a combination needs exactly its modifiers" {
+    let s = hk(Shortcut { vk: 0x20, ctrl: true }, .HoldOrDoubleTap)
+    assert hk_press(mut s, 0x20, 0) == .None
+    let _ = hk_lift(mut s, 0x20, 1)
+    let _ = hk_press(mut s, 0xA3, 2)
+    let _ = hk_press(mut s, 0xA0, 3)
+    assert hk_press(mut s, 0x20, 4) == .None
+    let _ = hk_lift(mut s, 0x20, 5)
+    let _ = hk_lift(mut s, 0xA0, 6)
+    assert hk_press(mut s, 0x20, 7) == .Start
+    assert hk_press(mut s, 0x20, 8) == .None
+    assert hk_lift(mut s, 0x20, 900) == .Finish
+}
+
+test "a combination ends when its modifier goes up first" {
+    let s = hk(Shortcut { vk: 0x20, ctrl: true }, .HoldOrDoubleTap)
+    let _ = hk_press(mut s, 0xA2, 0)
+    let _ = hk_press(mut s, 0x20, 1)
+    assert hk_lift(mut s, 0xA2, 900) == .Finish
+    assert hk_press(mut s, 0x20, 901) == .None
+    assert hk_lift(mut s, 0x20, 950) == .None
+    assert s.phase == .Idle
+}
+
+test "a combination recovers a lost modifier release" {
+    let s = hk(Shortcut { vk: 0x20, ctrl: true }, .HoldOrDoubleTap)
+    let _ = hk_press(mut s, 0xA2, 0)
+    let _ = hk_press(mut s, 0x20, 1)
+    assert hotkey_recover(mut s, 5000, { _ => true }) == .None
+    assert hotkey_recover(mut s, 5000, { vk => vk == 0x20 }) == .Finish
+    assert s.phase == .Idle
+    assert hk_press(mut s, 0x20, 5001) == .None
+}
+
+test "the other side of a modifier is another key" {
+    let s = hk(Shortcut { vk: 0xA3 }, .HoldOrDoubleTap)
+    assert hk_press(mut s, 0xA2, 0) == .None
+    let _ = hk_lift(mut s, 0xA2, 1)
+    assert hk_press(mut s, 0xA3, 2) == .Start
+}
+
+test "hold mode never locks" {
+    let s = hk(Shortcut {}, .Hold)
+    assert hk_tap(mut s, 0xA4, 0) == (.Start, .Finish)
+    assert hk_tap(mut s, 0xA4, 100) == (.Start, .Finish)
+    assert s.phase == .Idle
+}
+
+test "hold or double-tap locks on the second tap until the next press" {
+    let s = hk(Shortcut {}, .HoldOrDoubleTap)
+    assert hk_tap(mut s, 0xA4, 0) == (.Start, .Finish)
+    assert hk_tap(mut s, 0xA4, 349) == (.Start, .None)
+    assert s.phase == .Locked
+    // Typing and clicking go on while hands-free.
+    assert hk_tap(mut s, 0x41, 1000) == (.None, .None)
+    assert hk_press(mut s, 0x01, 1100) == .None
+    assert hk_tap(mut s, 0xA4, 5000) == (.Finish, .None)
+    assert s.phase == .Idle
+    // The press that ended it does not begin a double tap.
+    assert hk_tap(mut s, 0xA4, 5100) == (.Start, .Finish)
+}
+
+test "taps too far apart, or with a key between, are not a double tap" {
+    let s = hk(Shortcut {}, .HoldOrDoubleTap)
+    let _ = hk_tap(mut s, 0xA4, 0)
+    assert hk_tap(mut s, 0xA4, 350) == (.Start, .Finish)
+    let _ = hk_tap(mut s, 0x41, 410)
+    assert hk_tap(mut s, 0xA4, 470) == (.Start, .Finish)
+    let _ = hk_press(mut s, 0x01, 530)
+    assert hk_tap(mut s, 0xA4, 540) == (.Start, .Finish)
+}
+
+test "tap mode records from one tap to the next" {
+    let s = hk(Shortcut { vk: 0x20, ctrl: true }, .Tap)
+    let _ = hk_press(mut s, 0xA2, 0)
+    assert hk_tap(mut s, 0x20, 10) == (.Start, .None)
+    let _ = hk_lift(mut s, 0xA2, 100)
+    assert s.phase == .Locked
+    assert hk_press(mut s, 0xA2, 2000) == .None
+    assert hk_press(mut s, 0x20, 2010) == .Finish
+    let _ = hk_lift(mut s, 0x20, 2050)
+    let _ = hk_lift(mut s, 0xA2, 2060)
+    assert s.phase == .Idle
+}
+
+test "double-tap mode ignores one tap, then records until the next" {
+    let s = hk(Shortcut {}, .DoubleTap)
+    assert hk_tap(mut s, 0xA4, 0) == (.None, .None)
+    assert hk_tap(mut s, 0xA4, 1000) == (.None, .None)
+    assert hk_tap(mut s, 0xA4, 1200) == (.Start, .None)
+    assert s.phase == .Locked
+    assert hk_tap(mut s, 0xA4, 3000) == (.Finish, .None)
+    // Alt+Tab is not a tap.
+    let _ = hk_press(mut s, 0xA4, 4000)
+    let _ = hk_tap(mut s, 0x09, 4010)
+    let _ = hk_lift(mut s, 0xA4, 4100)
+    assert hk_tap(mut s, 0xA4, 4200) == (.None, .None)
+}
+
+test "escape drops a hands-free recording in every mode that has one" {
+    let modes: Vec<ShortcutMode> = [.HoldOrDoubleTap, .Tap, .DoubleTap]
+    for mode in modes {
+        let s = hk(Shortcut {}, mode)
+        let _ = hk_tap(mut s, 0xA4, 0)
+        if s.phase != .Locked {
+            let _ = hk_tap(mut s, 0xA4, 100)
+        }
+        assert s.phase == .Locked
+        assert hk_press(mut s, KEY_ESCAPE, 900) == .Cancel
+        assert s.phase == .Idle
+    }
+}
+
+test "two modifiers start together, in either order and on either side" {
+    let s = hk(Shortcut { vk: 0, ctrl: true, win: true }, .Hold)
+    assert hk_press(mut s, 0xA2, 0) == .None
+    assert hk_press(mut s, 0x5B, 10) == .Start
+    assert hk_lift(mut s, 0xA2, 900) == .Finish
+    assert hk_lift(mut s, 0x5B, 910) == .None
+    assert hk_press(mut s, 0x5C, 2000) == .None
+    assert hk_press(mut s, 0xA3, 2010) == .Start
+}
+
+test "two modifiers give way to an ordinary chord" {
+    let s = hk(Shortcut { vk: 0, ctrl: true, shift: true }, .HoldOrDoubleTap)
+    let _ = hk_press(mut s, 0xA2, 0)
+    assert hk_press(mut s, 0xA0, 10) == .Start
+    assert hk_tap(mut s, 0x54, 60) == (.Cancel, .None)
+    assert hk_lift(mut s, 0xA0, 200) == .None
+    // Ctrl is still down from the chord.
+    assert hk_press(mut s, 0xA0, 220) == .None
+    let _ = hk_lift(mut s, 0xA0, 230)
+    let _ = hk_lift(mut s, 0xA2, 240)
+    // Ctrl+T, then Shift without letting go of Ctrl.
+    let _ = hk_press(mut s, 0xA2, 1000)
+    let _ = hk_tap(mut s, 0x54, 1010)
+    assert hk_press(mut s, 0xA0, 1100) == .None
+}
+
+test "paste last works beside the dictation shortcut" {
+    let s = hk(Shortcut {}, .HoldOrDoubleTap)
+    assert hk_press(mut s, 0xA4, 0) == .Start
+    assert hk_press(mut s, 0xA2, 20) == .Cancel
+    assert hk_press(mut s, 0x56, 40) == .PasteLast
+    assert hk_lift(mut s, 0x56, 60) == .None
+    let _ = hk_lift(mut s, 0xA2, 70)
+    let _ = hk_lift(mut s, 0xA4, 80)
+    assert s.phase == .Idle
+    let _ = hk_press(mut s, 0xA2, 1000)
+    let _ = hk_press(mut s, 0xA0, 1010)
+    let _ = hk_press(mut s, 0xA4, 1020)
+    assert hk_press(mut s, 0x56, 1030) == .None
+}

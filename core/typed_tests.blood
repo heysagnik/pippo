@@ -1,0 +1,95 @@
+namespace pippo
+
+priv fn press(mut t: Typed, vk: u32) -> TypedStep {
+    t.step(KeyEvent { vk, scan: 0, down: true, injected_by_us: false, at_ms: 0 })
+}
+
+test "editing keys change the followed text" {
+    let t = Typed.new("ask cloud", false)
+    for _ in 0..3 {
+        assert press(mut t, 37) == .Kept
+    }
+    assert press(mut t, 8) == .Kept
+    assert press(mut t, 65) == .Char
+    assert t.put(97)
+    assert press(mut t, 46) == .Kept
+    assert press(mut t, 39) == .Kept
+    assert t.text() == "ask caud"
+    assert press(mut t, 13) == .Done
+}
+
+test "keys that lose the cursor end it" {
+    for vk in [9u32, 27, 33, 34, 35, 36, 38, 40, 45, 229, 39, 46] {
+        let t = Typed.new("ab", false)
+        assert press(mut t, vk) == .Unsure
+    }
+    let start = Typed.new("", false)
+    assert press(mut start, 8) == .Unsure
+    assert press(mut start, 37) == .Unsure
+}
+
+test "shortcuts and selections end it, modifiers alone do not" {
+    for modifier in [162u32, 164, 91] {
+        let t = Typed.new("ab", false)
+        assert press(mut t, modifier) == .Kept
+        assert press(mut t, 8) == .Unsure
+    }
+    let t = Typed.new("ab", false)
+    assert press(mut t, 160) == .Kept
+    assert t.shift
+    assert press(mut t, 37) == .Unsure
+    assert press(mut t, 20) == .Kept
+}
+
+test "a click places the cursor among other text" {
+    let t = Typed.new("ask cloud now", false)
+    assert t.place("Hi. ask ", "", "cloud now Bye")
+    assert t.put(120)
+    assert t.text() == "ask xcloud now"
+    assert t.place("Hi. ask xcloud now", "", "")
+    assert press(mut t, 8) == .Kept
+    assert t.text() == "ask xcloud no"
+}
+
+test "typing replaces a selection" {
+    let t = Typed.new("ask cloud now", false)
+    assert t.place("ask ", "cloud", " now")
+    assert t.put(67)
+    assert t.text() == "ask C now"
+    assert t.place("ask ", "C ", "now")
+    assert press(mut t, 8) == .Kept
+    assert t.text() == "ask now"
+    assert t.place("", "ask", " now")
+    assert press(mut t, 39) == .Kept
+    assert t.put(33)
+    assert t.text() == "ask! now"
+}
+
+test "outside the pasted text nothing is followed until the cursor is back" {
+    let t = Typed.new("ask cloud", false)
+    assert !t.place("Dear Bob", "", ", hello. ask cloud")
+    assert press(mut t, 65) == .Kept
+    assert press(mut t, 8) == .Kept
+    assert press(mut t, 36) == .Outside
+    assert t.text() == "ask cloud"
+    assert t.place("Hello. ask cloud", "", "")
+    assert press(mut t, 8) == .Kept
+    assert t.text() == "ask clou"
+}
+
+test "a place that fits twice is not trusted" {
+    let t = Typed.new("aaaa", false)
+    assert !t.place("aaaaaa", "", "aaaaaa")
+}
+
+test "line ends compare however the control writes them" {
+    let t = Typed.new("one\ntwo", false)
+    assert t.place("one\rtw", "", "o")
+    assert t.place("one\r\n", "", "two")
+}
+
+test "wiping leaves nothing" {
+    let t = Typed.new("secret", false)
+    t.wipe()
+    assert t.text() == ""
+}

@@ -1,0 +1,40 @@
+namespace pippo
+
+// Spoken language detection (platform/native/language.c).
+
+@repr(transparent) @derive(Copy)
+pub struct LidModel { priv raw: u64 }
+
+pub shareable extern service Tinylid {
+    fn load(model: [u8], vad: [u8]) -> Option<LidModel> = "pippo_lid_load"
+    fn free(model: LidModel) = "pippo_lid_free"
+    fn hear(model: LidModel, langs: std.ffi.CStr, audio: [f32], mut out: [f32]) -> f32 = "pippo_lid_hear"
+}
+
+/// Loads the detector from the models folder; `.None` if it is not there.
+pub fn lid_load(folder: str) -> Option<LidModel> needs { Tinylid, std.sys.Fs } {
+    try {
+        let model = std.sys.Fs.read("$folder/models/tinylid.bin")?
+        let vad = std.sys.Fs.read("$folder/models/silero_vad.onnx")?
+        Tinylid.load(model.view_of(), vad.view_of())
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+/// The choice the clip is spoken in, or `used` when that is not clear.
+pub fn lid_pick(lid: LidModel, choices: Vec<Speech>, audio: Vec<f32>, used: Speech) -> Speech needs { Tinylid } {
+    let bases: Vec<str> = []
+    for choice in choices {
+        bases.push(speech_base(choice.language))
+    }
+    let heard = Vec.filled<f32>(choices.len(), 0.0)
+    let seconds = provide { std.mem.Arena } {
+        try {
+            Tinylid.hear(lid, std.ffi.CStr.from_str(std.text.join(bases, ","))?, audio.view_of(), mut heard.items.slice_mut(0, choices.len()))
+        } catch {
+            std.Malformed { .. } => 0.0,
+        }
+    }
+    speech_pick(choices, heard, seconds, used)
+}

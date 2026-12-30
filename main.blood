@@ -1,0 +1,131 @@
+namespace pippo
+
+// Windows entry point: wires the threads together.
+
+priv const MAIN_TICK_MS: i64 = 5
+/// A key held this long is for speaking, not for a shortcut such as Alt+Tab, and
+/// the models are loaded for it.
+priv const MAIN_WAKE_MS: u64 = 150
+
+/// Startup errors go to a message box: there is no console to print to.
+priv fn main_fail(message: str) -> u8 needs { NativeHost } {
+    let bytes = std.bytes.of_str(message)
+    NativeHost.alert(bytes.view_of())
+    1
+}
+
+/// The text of the newest dictation kept.
+priv fn main_last(folder: str, settings: Settings) -> str needs { std.sys.Fs } {
+    let entries = History.load("$folder/history.json", 0, settings.history).entries
+    if entries.is_empty() { "" } else { entries[entries.len() - 1].text.clone() }
+}
+
+/// The dictation thread: ticks the app until Quit is chosen or the interface ends.
+priv fn main_drive(jobs: std.sync.Channel<AsrJob>, done: std.sync.Channel<AsrDone>, events: std.sync.Channel<UiMsg>, orders: std.sync.Channel<DriveOrder>, stop: std.sync.Channel<bool>, wake: std.sync.Channel<bool>, settings: Settings, last: str) needs { NativeHost, std.sys.Clock } {
+    let app = App.new({ call => host_desk(call, jobs, done, events) }, settings, last)
+    let shown: Overlay = .Hidden
+    let wake_at: Option<u64> = .None
+    while NativeHost.quit_requested() == 0 && stop.try_recv().is_err() {
+        loop {
+            let waiting = orders.try_recv()
+            let .Ok(order) = move waiting else { break }
+            match order {
+                .Record(slot) => app.record({ call => host_desk(call, jobs, done, events) }, slot),
+                .Rest => app.rest { call => host_desk(call, jobs, done, events) },
+                .Apply(fresh) => app.apply({ call => host_desk(call, jobs, done, events) }, fresh),
+                .Listen(on) => app.listen({ call => host_desk(call, jobs, done, events) }, on),
+            }
+        }
+        if NativeHost.take_listen() != 0 {
+            let on = !app.listening
+            app.listen({ call => host_desk(call, jobs, done, events) }, on)
+        }
+        app.tick { call => host_desk(call, jobs, done, events) }
+        let overlay = app.overlay()
+        if overlay != shown {
+            shown = overlay
+            let _ = events.try_send(.Show(overlay))
+            wake_at = if overlay == .Listening { .Some(NativeHost.now_ms() + MAIN_WAKE_MS) } else { .None }
+        }
+        if wake_at is .Some(at) && NativeHost.now_ms() >= at {
+            wake_at = .None
+            let _ = wake.try_send(true)
+        }
+        if NativeHost.take_open() != 0 {
+            let _ = events.try_send(.Open)
+        }
+        std.time.sleep(std.time.millis(MAIN_TICK_MS))
+    }
+    app.shutdown { call => host_desk(call, jobs, done, events) }
+    let _ = events.try_send(.Quit)
+}
+
+priv fn main_run(folder: str, settings: Settings) -> u8 needs { NativeHost, Tinyasr, Tinylid, ui.WindowHost, std.tasks.Tasks, std.sys.Clock, std.sys.Fs } {
+    let started = NativeHost.start()
+    if started != 0 {
+        return main_fail(if started == 1 { "pippo is already running." } else { "pippo cannot install the keyboard hook." })
+    }
+    defer NativeHost.stop()
+    NativeHost.update_confirm()
+    provide { std.mem.Arena } {
+        NativeHost.audio_start(std.ffi.CStr.from_str("$folder\\volumes.bin") ?? c"")
+    }
+    defer NativeHost.audio_stop()
+    let jobs: std.sync.Channel<AsrJob> = std.sync.Channel.new(8)
+    let done: std.sync.Channel<AsrDone> = std.sync.Channel.unbounded()
+    let configs: std.sync.Channel<AsrConfig> = std.sync.Channel.unbounded()
+    let events: std.sync.Channel<UiMsg> = std.sync.Channel.unbounded()
+    let orders: std.sync.Channel<DriveOrder> = std.sync.Channel.unbounded()
+    let fetches: std.sync.Channel<SpeechFile> = std.sync.Channel.unbounded()
+    let again: std.sync.Channel<AsrAgain> = std.sync.Channel.unbounded()
+    let updates: std.sync.Channel<UpdateOrder> = std.sync.Channel.unbounded()
+    let states: std.sync.Channel<UpdateState> = std.sync.Channel.unbounded()
+    let stop: std.sync.Channel<bool> = std.sync.Channel.new(1)
+    let wake: std.sync.Channel<bool> = std.sync.Channel.new(1)
+    defer std.sync.Channel.release(move jobs)
+    defer std.sync.Channel.release(move done)
+    defer std.sync.Channel.release(move configs)
+    defer std.sync.Channel.release(move events)
+    defer std.sync.Channel.release(move orders)
+    defer std.sync.Channel.release(move fetches)
+    defer std.sync.Channel.release(move again)
+    defer std.sync.Channel.release(move updates)
+    defer std.sync.Channel.release(move states)
+    defer std.sync.Channel.release(move stop)
+    defer std.sync.Channel.release(move wake)
+    scope {
+        let worker = fork { asr_worker(folder, settings.speech, configs, jobs, done, again, events, wake) }
+        let driver = fork { main_drive(jobs, done, events, orders, stop, wake, settings, main_last(folder, settings)) }
+        let fetcher = fork { fetch_worker(folder, fetches, events) }
+        let updater = fork { update_worker(folder, updates, states) }
+        ui_run(folder, events, configs, orders, fetches, again, updates, states)
+        let _ = stop.try_send(true)
+        let _ = std.tasks.Task.join(move driver)
+        std.sync.Channel.close(jobs)
+        NativeHost.download_cancel()
+        std.sync.Channel.close(fetches)
+        NativeHost.update_cancel()
+        std.sync.Channel.close(updates)
+        let _ = std.tasks.Task.join(move fetcher)
+        let _ = std.tasks.Task.join(move updater)
+        let _ = std.tasks.Task.join(move worker)
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs } {
+    provide { NativeHost, Tinyasr, Tinylid, ui.WindowHost, std.tasks.PoolTasks } {
+        let .Some(local) = std.sys.Env.var("LOCALAPPDATA") else {
+            return main_fail("LOCALAPPDATA is not set.")
+        }
+        let folder = "$local\\pippo"
+        if Tinyasr.version() != ASR_VERSION {
+            return main_fail("tinyasr.lib does not match these bindings. Download pippo again.")
+        }
+        let code = main_run(folder, Settings.load("$folder/settings.json"))
+        let failed = provide { std.mem.Arena } {
+            NativeHost.update_apply(std.ffi.CStr.from_str(update_staged(folder)) ?? c"") != 0
+        }
+        if failed { main_fail("The update could not be installed; pippo kept the current version.") } else { code }
+    }
+}

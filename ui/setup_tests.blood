@@ -1,0 +1,109 @@
+namespace pippo
+
+priv fn setup_finish_file(mut m: UiModel, file: SpeechFile) -> UiEffect needs { std.sys.Fs } {
+    let written = try {
+        std.sys.Fs.make_dir_all("/d/models")?
+        std.sys.write_text(speech_file_path("/d", file.name), "x")?
+    }
+    assert written is .Ok(_)
+    m.update(.Fetched(.Done), 0)
+}
+
+test "setup shows until a model is installed" {
+    provide { std.sys.MemFs } {
+        assert UiModel.load("/d", 0).setup is .Some(_)
+        std.sys.Fs.make_dir_all("/d/models")?
+        std.sys.write_text(speech_path("/d", "bn"), "x")?
+        assert UiModel.load("/d", 0).setup is .Some(_)
+        std.sys.write_text(speech_file_path("/d", speech_vad().name), "x")?
+        let m = UiModel.load("/d", 0)
+        assert m.setup is .None
+        m.settle_speech()
+        assert m.settings.speech == Speech { model: "bn", language: "bn" }
+    }
+}
+
+test "setup downloads two languages with both detectors and turns Auto on" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.SetupNext, 0)
+        let _ = m.update(.SetupPick("bn"), 0)
+        assert m.update(.SetupNext, 0) is .Fetch(_)
+        assert m.download is .Some(download) && download.files.len() == 4
+        let _ = m.update(.SetupPick("bn"), 0)
+        let _ = m.update(.Fetched(.Offline), 0)
+        assert m.download is .None && !m.error.is_empty()
+        assert m.update(.SetupNext, 0) is .Fetch(_)
+        for file in [speech_vad(), speech_lid()] {
+            assert setup_finish_file(mut m, file) is .Fetch(_)
+        }
+        let models = speech_models()
+        let english = models[0].download()
+        assert setup_finish_file(mut m, english) is .Fetch(_)
+        assert setup_finish_file(mut m, SpeechFile { name: "bn.tzf", bytes: 1, sha256: "" }) is .Configure
+        assert m.settings.auto && m.config().speech.model == "en-es-it-pt"
+        assert m.setup is .Some(setup) && setup.step == .Microphone
+        let _ = m.update(.SetupNext, 0)
+        let _ = m.update(.Delivered { heard: Heard { text: "hello" }, app: "pippo.exe" }, 0)
+        assert m.setup is .Some(tried) && tried.practice == "hello"
+        assert m.update(.SetupNext, 0) is .Login(true)
+        assert m.setup is .None && !m.open
+    }
+}
+
+test "setup with one language leaves Auto off and can go back" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.SetupNext, 0)
+        assert m.update(.SetupNext, 0) is .Fetch(_)
+        assert m.download is .Some(download) && download.files.len() == 2
+        assert setup_finish_file(mut m, speech_vad()) is .Fetch(_)
+        let models = speech_models()
+        assert setup_finish_file(mut m, models[0].download()) is .Configure
+        assert !m.settings.auto
+        let _ = m.update(.SetupBack, 0)
+        assert m.setup is .Some(setup) && setup.step == .Languages
+    }
+}
+
+test "learned words can be edited, kept, removed, allowed again and forgotten" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d")?
+        std.sys.write_text("/d/vocabulary.txt", "Kubectl\n")?
+        let m = UiModel.load("/d", 0)
+        for heard in ["cloud", "rune", "pipo"] {
+            let written = if heard == "cloud" { "Claude" } else if heard == "rune" { "Rhune" } else { "pippo" }
+            for _ in 0u64..2 {
+                let _ = m.update(.Corrected([Correction { heard: heard.clone(), written: written.clone() }]), 0)
+            }
+        }
+        let _ = m.update(.WordWritten { at: 1, text: "Klaude" }, 0)
+        assert m.learned.has("cloud", "Klaude")
+        let _ = m.update(.KeepWord(1), 0)
+        assert !m.learned.has("cloud", "Klaude") && m.words.len() == 4
+        let _ = m.update(.RemoveWord(2), 0)
+        assert m.learned.blocked().len() == 1
+        let _ = m.update(.AllowAgain(0), 0)
+        assert m.learned.blocked().is_empty()
+        assert m.update(.ForgetLearned, 0) is .None
+        assert m.update(.ForgetLearned, 0) is .Configure
+        assert m.vocabulary_text() == "Kubectl\ncloud => Klaude"
+        assert Learned.load("/d/learned.json").empty()
+    }
+}
+
+test "one English letters switch per other language, off until chosen" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/models")?
+        std.sys.write_text(speech_path("/d", "ta-te-kn-ml"), "x")?
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.UseLanguage(Speech { model: "ta-te-kn-ml", language: "ta" }), 0)
+        assert m.letter_languages() == ["ta"] && m.settings.output.letters == 0
+        assert m.update(.ToggleLetters("ta"), 0) is .Configure
+        assert Settings.load("/d/settings.json").output.letters == letters_bit("ta")
+        let _ = m.update(.UseAuto, 0)
+        assert m.letter_languages() == ["ta", "te", "kn", "ml"]
+        let _ = m.update(.UseLanguage(Speech {}), 0)
+        assert !ui_page_settings(.Transcription, m).contains(.Letters)
+    }
+}

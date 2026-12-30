@@ -1,0 +1,257 @@
+namespace pippo
+
+// Devanagari to Latin letters, spelled the way Hindi is typed in chat.
+
+/// Words the rules would misspell, then English words as the model writes them.
+/// Keys carry no nukta and use anusvara for chandrabindu.
+priv const ROMAN_WORDS: str = " है=hai हैं=hain में=mein मैं=main नहीं=nahi नही=nahi हां=haan ना=na क्या=kya क्यों=kyun क्यूं=kyun यह=yeh ये=ye वह=woh वो=wo और=aur हूं=hoon हू=hoon हो=ho था=tha थी=thi थे=the भी=bhi ही=hi तो=to पर=par से=se को=ko का=ka की=ki के=ke ने=ne मेरा=mera मेरी=meri मेरे=mere मुझे=mujhe मुझ=mujh तुम=tum तुम्हें=tumhe आप=aap हम=hum हमें=humein हमारा=humara हमारी=humari हमारे=humare बहुत=bahut कुछ=kuch कोई=koi यहां=yahan वहां=wahan कहां=kahan जहां=jahan यहीं=yahin वहीं=wahin वाला=wala वाली=wali वाले=wale हुआ=hua हुई=hui हुए=hue गया=gaya गई=gayi गए=gaye गये=gaye आए=aaye आई=aayi दिया=diya किया=kiya लिया=liya कि=ki क्योंकि=kyunki लेकिन=lekin फिर=phir सिर्फ=sirf अभी=abhi कभी=kabhi सब=sab अब=ab जब=jab तब=tab कब=kab ठीक=theek अच्छा=accha अच्छी=acchi अच्छे=acche एक=ek दो=do पांच=paanch सात=saat आठ=aath साथ=saath बात=baat रात=raat याद=yaad बाद=baad आज=aaj आग=aag नाम=naam काम=kaam शाम=shaam हाथ=haath पास=paas साल=saal बार=baar यार=yaar भाई=bhai कैसे=kaise ऐसे=aise वैसे=waise जैसे=jaise वापस=wapas विचार=vichaar ज्यादा=zyada ज़्यादा=zyada शायद=shayad दोस्त=dost तरह=tarah जगह=jagah वजह=wajah सुबह=subah पहले=pehle पहला=pehla रहना=rehna कहना=kehna कह=keh रह=reh शहर=shehar बहन=behen मीटिंग=meeting ऑफिस=office आफिस=office कॉल=call काल=kaal मैसेज=message मेसेज=message ईमेल=email मेल=mail फोन=phone मोबाइल=mobile लैपटॉप=laptop कंप्यूटर=computer टाइम=time प्लीज=please सॉरी=sorry थैंक=thank थैंक्स=thanks यू=you ओके=okay हेलो=hello हाय=hi बाय=bye प्रोजेक्ट=project रिपोर्ट=report फाइल=file लिंक=link ग्रुप=group टीम=team मैनेजर=manager क्लाइंट=client बॉस=boss स्कूल=school कॉलेज=college क्लास=class एग्जाम=exam टेस्ट=test डॉक्टर=doctor हॉस्पिटल=hospital ट्रेन=train बस=bas टिकट=ticket स्टेशन=station मार्केट=market शॉपिंग=shopping ऑनलाइन=online ऑर्डर=order पेमेंट=payment बैंक=bank अकाउंट=account पासवर्ड=password अपडेट=update डाउनलोड=download अपलोड=upload इंटरनेट=internet वीडियो=video फोटो=photo गेम=game मूवी=movie पार्टी=party वीकेंड=weekend संडे=Sunday मंडे=Monday ट्यूसडे=Tuesday वेडनेसडे=Wednesday थर्सडे=Thursday फ्राइडे=Friday सैटरडे=Saturday डिनर=dinner लंच=lunch ब्रेकफास्ट=breakfast प्लान=plan कैंसल=cancel कंफर्म=confirm कन्फर्म=confirm चेक=check सेंड=send शेयर=share स्टार्ट=start स्टॉप=stop प्रॉब्लम=problem इश्यू=issue फ्री=free बिजी=busy लेट=late ओवर=over सर=sir मैम=ma'am डेडलाइन=deadline प्रेजेंटेशन=presentation इंटरव्यू=interview सैलरी=salary ऐप=app वेबसाइट=website सर्वर=server कोड=code बग=bug डेटा=data डाटा=data डिलीट=delete सेव=save स्क्रीन=screen बैटरी=battery चार्ज=charge कार=car बाइक=bike ड्राइवर=driver होटल=hotel रूम=room बुक=book डॉक्यूमेंट=document शेड्यूल=schedule रिमाइंडर=reminder ओटीपी=OTP "
+
+/// `text` with its Devanagari words, digits and full stops in Latin script.
+pub fn roman_text(text: str) -> str {
+    let out = ""
+    let word: Vec<u32> = []
+    for c in text.chars() {
+        let code: u32 = c
+        if roman_is_letter(code) {
+            roman_add(mut word, code)
+            continue
+        }
+        roman_flush(mut out, mut word)
+        if code == 0x0964 || code == 0x0965 {
+            out = out.trim_end().clone()
+            out.push(".")
+        } else if code >= 0x0966 && code <= 0x096F {
+            out.push("${code - 0x0966}")
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    roman_flush(mut out, mut word)
+    out
+}
+
+/// Devanagari signs that make up words, and the joiners between them.
+priv fn roman_is_letter(c: u32) -> bool {
+    (c >= 0x0900 && c <= 0x0963) || (c >= 0x0971 && c <= 0x097F) || c == 0x200C || c == 0x200D
+}
+
+/// Adds a sign, splitting the single-code nukta letters and dropping joiners.
+priv fn roman_add(mut word: Vec<u32>, c: u32) {
+    let base: u32 = match c {
+        0x0929 => 0x0928,
+        0x0931 => 0x0930,
+        0x0934 => 0x0933,
+        0x0958 => 0x0915,
+        0x0959 => 0x0916,
+        0x095A => 0x0917,
+        0x095B => 0x091C,
+        0x095C => 0x0921,
+        0x095D => 0x0922,
+        0x095E => 0x092B,
+        0x095F => 0x092F,
+        _ => 0,
+    }
+    if base != 0 {
+        word.push(base)
+        word.push(0x093C)
+    } else if c != 0x200C && c != 0x200D {
+        word.push(c)
+    }
+}
+
+priv fn roman_flush(mut out: str, mut word: Vec<u32>) {
+    if word.is_empty() {
+        return
+    }
+    out.push(roman_known(word) ?? roman_spell(word))
+    word.clear()
+}
+
+priv fn roman_known(word: Vec<u32>) -> Option<str> {
+    let key = " "
+    for c in word {
+        if c != 0x093C {
+            std.text.push_char(mut key, std.text.Char(if c == 0x0901 { 0x0902 } else { c }))
+        }
+    }
+    key.push("=")
+    try {
+        let from = ROMAN_WORDS.find(key)? + key.len()
+        let rest = ROMAN_WORDS[from..]
+        .Some(rest[0..rest.find(" ")?].clone())
+    } catch {
+        std.NotFound => .None,
+    }
+}
+
+/// A consonant with its vowel, or a vowel on its own.
+priv struct Syllable {
+    consonant: str = ""
+    /// The sign or letter of the vowel; 0 for the inherent "a".
+    vowel: u32 = 0
+    /// No vowel: a virama, or an inherent "a" that is not said.
+    bare: bool = false
+    /// Joined to the consonant before it by a virama.
+    joined: bool = false
+    nasal: bool = false
+    visarga: bool = false
+}
+
+priv fn roman_consonant(c: u32, nukta: bool) -> str {
+    if nukta {
+        match c {
+            0x0915 => return "q",
+            0x091C => return "z",
+            0x0921 => return "d",
+            0x0922 => return "dh",
+            0x092B => return "f",
+            _ => {},
+        }
+    }
+    match c {
+        0x0915 => "k",
+        0x0916 => "kh",
+        0x0917 => "g",
+        0x0918 => "gh",
+        0x0919 | 0x091E | 0x0923 | 0x0928 => "n",
+        0x091A => "ch",
+        0x091B => "chh",
+        0x091C => "j",
+        0x091D => "jh",
+        0x091F | 0x0924 => "t",
+        0x0920 | 0x0925 => "th",
+        0x0921 | 0x0926 => "d",
+        0x0922 | 0x0927 => "dh",
+        0x092A => "p",
+        0x092B => "ph",
+        0x092C => "b",
+        0x092D => "bh",
+        0x092E => "m",
+        0x092F => "y",
+        0x0930 => "r",
+        0x0932 | 0x0933 => "l",
+        0x0935 => "v",
+        0x0936 | 0x0937 => "sh",
+        0x0938 => "s",
+        0x0939 => "h",
+        _ => "",
+    }
+}
+
+priv fn roman_is_vowel(c: u32) -> bool {
+    (c >= 0x0904 && c <= 0x0914) || (c >= 0x093E && c <= 0x094C) || c == 0x0960 || c == 0x0972
+}
+
+priv fn roman_parse(word: Vec<u32>) -> Vec<Syllable> {
+    let out: Vec<Syllable> = []
+    let at: u64 = 0
+    while at < word.len() {
+        let c = word[at]
+        at += 1
+        let nukta = at < word.len() && word[at] == 0x093C
+        let consonant = roman_consonant(c, nukta)
+        if !consonant.is_empty() {
+            if nukta {
+                at += 1
+            }
+            let joined = !out.is_empty() && out[out.len() - 1].bare
+            out.push(Syllable { consonant, joined })
+        } else if c >= 0x0904 && c <= 0x0914 || c == 0x0960 || c == 0x0972 {
+            out.push(Syllable { vowel: c })
+        } else if !out.is_empty() {
+            let last = out.len() - 1
+            if roman_is_vowel(c) {
+                out[last].vowel = c
+            } else if c == 0x094D {
+                out[last].bare = true
+            } else if c == 0x0901 || c == 0x0902 {
+                out[last].nasal = true
+            } else if c == 0x0903 {
+                out[last].visarga = true
+            }
+        }
+    }
+    out
+}
+
+/// Silences the inherent vowels Hindi does not say: the last one, unless a
+/// cluster ending in y, r or v needs it, and those between two voiced syllables.
+priv fn roman_drop_schwas(mut parts: Vec<Syllable>) {
+    if parts.len() < 2 {
+        return
+    }
+    let last = parts.len() - 1
+    let end = parts[last]
+    let needed = end.joined && (end.consonant == "y" || end.consonant == "r" || end.consonant == "v")
+    if end.vowel == 0 && !end.nasal && !end.visarga && !needed {
+        parts[last].bare = true
+    }
+    let at = last
+    while at > 1 {
+        at -= 1
+        let here = parts[at]
+        let next = parts[at + 1]
+        if here.vowel == 0 && !here.consonant.is_empty() && !here.bare && !here.joined && !here.nasal && !parts[at - 1].bare && !next.consonant.is_empty() && !next.bare && !next.joined {
+            parts[at].bare = true
+        }
+    }
+}
+
+/// How the vowel of `parts[at]` is written. Long vowels double only where chat
+/// spelling does: "aap", "baat", "theek", "door".
+priv fn roman_vowel(parts: Vec<Syllable>, at: u64) -> str {
+    let part = parts[at]
+    let closed = at + 2 == parts.len() && parts[at + 1].bare && !parts[at + 1].joined
+    let alone = part.consonant.is_empty()
+    match part.vowel {
+        0 | 0x0905 | 0x0972 => "a",
+        0x0906 => if parts.len() > 1 { "aa" } else { "a" },
+        0x093E => if closed { "aa" } else { "a" },
+        0x0907 | 0x093F => "i",
+        0x0908 => if closed && !alone { "ee" } else { "i" },
+        0x0940 => if closed { "ee" } else { "i" },
+        0x0909 | 0x0941 => "u",
+        0x090A | 0x0942 => if closed { "oo" } else { "u" },
+        0x090B | 0x0960 | 0x0943 => "ri",
+        // लिए is "liye": a y is heard between the two.
+        0x090F => if at > 0 && (parts[at - 1].vowel == 0x093F || parts[at - 1].vowel == 0x0940) { "ye" } else { "e" },
+        0x090D | 0x090E | 0x0945 | 0x0946 | 0x0947 => "e",
+        0x0910 | 0x0948 => "ai",
+        0x0911 | 0x0912 | 0x0913 | 0x0949 | 0x094A | 0x094B => "o",
+        0x0914 | 0x094C => "au",
+        _ => "",
+    }
+}
+
+priv fn roman_spell(word: Vec<u32>) -> str {
+    let parts = roman_parse(word)
+    roman_drop_schwas(mut parts)
+    let out = ""
+    for at in 0..parts.len() {
+        let part = parts[at]
+        // "accha", not "achchha".
+        let doubled = part.consonant == "ch" && at + 1 < parts.len() && parts[at + 1].joined && parts[at + 1].consonant == "chh"
+        // ज्ञ is said "gy".
+        let gya = part.consonant == "j" && part.bare && at + 1 < parts.len() && parts[at + 1].joined && word.contains(0x091E)
+        if doubled {
+            out.push("c")
+        } else if gya {
+            out.push("g")
+        } else if part.joined && part.consonant == "n" && at > 0 && parts[at - 1].consonant == "j" && word.contains(0x091E) {
+            out.push("y")
+        } else {
+            out.push(part.consonant)
+        }
+        if !part.bare {
+            out.push(roman_vowel(parts, at))
+        }
+        if part.nasal {
+            let next = if at + 1 < parts.len() { parts[at + 1].consonant } else { "" }
+            out.push(if next == "p" || next == "ph" || next == "b" || next == "bh" || next == "m" { "m" } else { "n" })
+        }
+        if part.visarga {
+            out.push("h")
+        }
+    }
+    out
+}

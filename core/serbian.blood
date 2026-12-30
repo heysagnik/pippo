@@ -1,0 +1,57 @@
+namespace pippo
+
+// Serbian Cyrillic to the official Latin alphabet.
+
+/// `text` with its Serbian Cyrillic letters in Latin script.
+pub fn serbian_text(text: str) -> str {
+    let codes = rom_codes(text)
+    let out = ""
+    for at in 0..codes.len() {
+        let c = codes[at]
+        let lower: u32 = if c >= 0x0410 && c <= 0x042F { c + 32 } else if c >= 0x0400 && c <= 0x040F { c + 80 } else { c }
+        let latin = serbian_letter(lower)
+        if latin.is_empty() {
+            std.text.push_char(mut out, std.text.Char(c))
+        } else {
+            rom_put(mut out, latin, codes, at, at + 1)
+        }
+    }
+    out
+}
+
+/// The Latin spelling of a lowercase letter, or "".
+priv fn serbian_letter(c: u32) -> str {
+    match c {
+        0x0430 => "a",
+        0x0431 => "b",
+        0x0432 => "v",
+        0x0433 => "g",
+        0x0434 => "d",
+        0x0452 => "đ",
+        0x0435 => "e",
+        0x0436 => "ž",
+        0x0437 => "z",
+        0x0438 => "i",
+        0x0458 => "j",
+        0x043A => "k",
+        0x043B => "l",
+        0x0459 => "lj",
+        0x043C => "m",
+        0x043D => "n",
+        0x045A => "nj",
+        0x043E => "o",
+        0x043F => "p",
+        0x0440 => "r",
+        0x0441 => "s",
+        0x0442 => "t",
+        0x045B => "ć",
+        0x0443 => "u",
+        0x0444 => "f",
+        0x0445 => "h",
+        0x0446 => "c",
+        0x0447 => "č",
+        0x045F => "dž",
+        0x0448 => "š",
+        _ => "",
+    }
+}

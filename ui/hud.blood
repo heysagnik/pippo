@@ -1,0 +1,156 @@
+namespace pippo
+
+// The recording indicator: a pill in which the waveform of the voice scrolls by, a
+// line for every slice of time. While transcribing, the pill narrows, the wave
+// stands still and a light crosses it.
+
+/// The window, with the pill in its middle.
+pub const UI_HUD_W: f32 = 304.0
+pub const UI_HUD_H: f32 = 80.0
+/// How long the indicator takes to appear, or to leave.
+pub const UI_HUD_SECONDS: f32 = 0.16
+priv const HUD_LISTENING_W: f32 = 112.0
+priv const HUD_BUSY_W: f32 = 76.0
+priv const HUD_PILL_H: f32 = 26.0
+priv const HUD_MORPH: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.3, bounce: 0.15 },
+    exit: motion.Spring { duration: 0.3, bounce: 0.15 },
+}
+priv const HUD_PILL: u32 = 0x171717
+/// One line's slice of the recording: 40 ms at 16 kHz.
+priv const HUD_SLICE: u64 = 640
+priv const HUD_SLICE_SECONDS: f32 = 0.04
+/// Slices kept, more than the pill shows.
+priv const HUD_KEPT: u64 = 48
+priv const HUD_LINE_W: f32 = 1.5
+priv const HUD_PITCH: f32 = 3.0
+/// The tallest line, and the thickness of the flat one that silence leaves.
+priv const HUD_HIGH: f32 = 20.0
+priv const HUD_FLAT: f32 = 1.0
+/// The wave stops this far from the pill's ends, and fades over the next stretch.
+priv const HUD_INSET: f32 = 7.0
+priv const HUD_FADE: f32 = 12.0
+/// Lines stand for this many dB below the loudest lately. That counts as at least
+/// HUD_QUIET_DB, so that a quiet room stays flat, and drops this much a slice.
+priv const HUD_RANGE_DB: f32 = 28.0
+priv const HUD_QUIET_DB: f32 = -38.0
+priv const HUD_FORGET_DB: f32 = 0.12
+/// How many slices the wave is drawn behind the newest, to scroll evenly while
+/// audio arrives in lumps.
+priv const HUD_BEHIND: f32 = 1.5
+/// Seconds the light takes to cross while transcribing.
+priv const HUD_SWEEP_SECONDS: f32 = 1.8
+
+/// The voice's waveform as it is recorded.
+pub struct UiWave {
+    /// The newest slices' heights, 0 to 1; slice n is at n % HUD_KEPT.
+    priv levels: Vec<f32>
+    /// Slices heard, and how many have scrolled in.
+    pub count: u64
+    pub head: f32
+    /// The slice being filled.
+    priv power: f32
+    priv samples: u64
+    priv loudest: f32
+}
+
+pub fn UiWave.new() -> UiWave {
+    UiWave { levels: Vec.filled<f32>(HUD_KEPT, 0.0), count: 0, head: 0.0, power: 0.0, samples: 0, loudest: HUD_QUIET_DB }
+}
+
+/// The height of slice `n`, one of the last HUD_KEPT.
+pub fn UiWave.level(w: UiWave, n: u64) -> f32 { w.levels[n % HUD_KEPT] }
+
+/// Takes in `samples` samples whose squares add up to `power`.
+pub fn UiWave.hear(mut w: UiWave, power: f32, samples: u64) {
+    w.power += power
+    w.samples += samples
+    if w.samples < HUD_SLICE {
+        return
+    }
+    let db = 10.0 * std.f32.log10(std.num.max<f32>(w.power / w.samples.to_f32(), 0.0000000001))
+    w.loudest = std.num.max<f32>(std.num.max<f32>(db, w.loudest - HUD_FORGET_DB), HUD_QUIET_DB)
+    let part = ui.clamp01(1.0 + (db - w.loudest) / HUD_RANGE_DB)
+    w.levels[w.count % HUD_KEPT] = part * part * part
+    w.count += 1
+    w.power = 0.0
+    w.samples = 0
+}
+
+/// Scrolls on by `seconds`, faster when far behind.
+pub fn UiWave.advance(mut w: UiWave, seconds: f32) {
+    let heard = w.count.to_f32()
+    let pace = std.num.max<f32>(1.0 + 0.5 * (heard - w.head - HUD_BEHIND), 0.0)
+    w.head = std.num.min<f32>(w.head + pace * seconds / HUD_SLICE_SECONDS, heard)
+}
+
+/// How loud a voice sounds, from its RMS: -50 dBFS and below is 0, -10 dBFS and above is 1.
+pub fn ui_loudness(rms: f32) -> f32 {
+    let db = 20.0 * std.f32.log10(std.num.max<f32>(rms, 0.00001))
+    std.num.min<f32>(std.num.max<f32>((db + 50.0) / 40.0, 0.0), 1.0)
+}
+
+/// Eases `current` towards `target` over `seconds`: quick to rise, slow to fall.
+pub fn ui_follow(current: f32, target: f32, seconds: f32) -> f32 {
+    let time_constant: f32 = if target > current { 0.05 } else { 0.28 }
+    let step = std.num.min<f32>(seconds / (time_constant + seconds), 1.0)
+    current + (target - current) * step
+}
+
+/// `shown` is how far it has appeared, and `scale` the window's device pixels per point.
+pub fn ui_hud(overlay: Overlay, wave: UiWave, shown: f32, scale: f32, mut v: ui.View<UiMsg>, now_ms: u64) {
+    let listening = overlay == .Listening
+    let seconds = (now_ms % 1800000).to_f32() / 1000.0
+    // Whole device pixels, so that the pill's edges are sharp.
+    let height = std.f32.floor(HUD_PILL_H * scale) / scale
+    let top = std.f32.floor((UI_HUD_H - height) * scale / 2.0) / scale
+    let left = 1.0 - shown
+    let whole = v.style(ui.Style { opacity: shown, scale: 1.0 - 0.15 * left * left })
+    v.stack("window", ui.Box { style: whole, w: .Fill, h: .Fill }) { mut v =>
+        let width = v.spring("width", if listening { HUD_LISTENING_W } else { HUD_BUSY_W }, HUD_MORPH)
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let pill = v.style(ui.Style { bg: .Some(ui_hex(HUD_PILL)), corners: .Capsule, border_w: 1.0, border: .Some(ui_hex(0x3f3f42)) })
+            v.row("pill", ui.Box { style: pill, w: .Fixed { pt: width }, h: .Fixed { pt: height } }) { mut _v => }
+        }
+        v.canvas("wave", ui.Size { w: UI_HUD_W, h: UI_HUD_H }) { mut c, _t =>
+            ui_wave(mut c, wave, top + height / 2.0, width, shown, seconds)
+        }
+        v.describe_label(if listening { "Listening" } else { "Transcribing" })
+    }
+}
+
+/// The wave about the line `y`, its newest slice at the right of a pill `width` wide.
+priv fn ui_wave(mut c: ui.canvas.Ctx, wave: UiWave, y: f32, width: f32, shown: f32, seconds: f32) {
+    let room = width - 2.0 * HUD_INSET
+    let start = (UI_HUD_W - room) / 2.0
+    let busy = ui.clamp01((HUD_LISTENING_W - width) / (HUD_LISTENING_W - HUD_BUSY_W))
+    let phase = seconds / HUD_SWEEP_SECONDS
+    // The light enters and leaves beyond the ends.
+    let light = (1.6 * (phase - std.f32.floor(phase)) - 0.3) * room
+    let steps = (room / 2.0).to_u64()
+    let step = room / steps.to_f32()
+    for at in 0..steps {
+        let x = step * at.to_f32()
+        let ink = ui_wave_ink(x + step / 2.0, room, 0.4, busy, light, shown)
+        c.line(ui.canvas.Pt.new(start + x, y), ui.canvas.Pt.new(start + x + step, y), ui.canvas.StrokeStyle { width: HUD_FLAT, ink })
+    }
+    for back in 0..std.num.min<u64>(wave.count, HUD_KEPT) {
+        let slice = wave.count - 1 - back
+        let x = room - (wave.head - slice.to_f32() - 0.5) * HUD_PITCH
+        let half = (HUD_HIGH * wave.level(slice) - HUD_LINE_W) / 2.0
+        if x <= 0.0 || x >= room || half <= 0.0 {
+            continue
+        }
+        let ink = ui_wave_ink(x, room, 1.0, busy, light, shown)
+        c.line(ui.canvas.Pt.new(start + x, y - half), ui.canvas.Pt.new(start + x, y + half), ui.canvas.StrokeStyle { width: HUD_LINE_W, ink, caps: ui.CAP_ROUND })
+    }
+}
+
+/// The wave's ink at `x` in its `room`: as bright as `bright` but fading at the ends,
+/// and while `busy` dim except where the light is.
+priv fn ui_wave_ink(x: f32, room: f32, bright: f32, busy: f32, light: f32, shown: f32) -> ui.Color {
+    let ends = ui.clamp01(std.num.min<f32>(x, room - x) / HUD_FADE)
+    let near = std.num.max<f32>(1.0 - std.f32.abs(x - light) / (0.3 * room), 0.0)
+    let lit = 0.45 + 0.55 * near * near * (3.0 - 2.0 * near)
+    ui_hex(HUD_PILL).mix_srgb(ui_hex(0xf5f5f5), ends * bright * (1.0 + (lit - 1.0) * busy)).with_alpha(shown)
+}

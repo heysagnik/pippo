@@ -1,0 +1,66 @@
+namespace pippo
+
+priv fn proc_run(file: str, text: str) -> str {
+    let p = Processing {}
+    p.apply(Vocabulary.parse(file), text)
+}
+
+test "replacements are whole-phrase, case-insensitive, longest first, one pass" {
+    let file = "open => closed\r\nopen code => OpenCode\n\nalpha => beta release\nbeta => gamma\n => nothing\n"
+    assert proc_run(file, "OPEN CODE, reopen open codes.") == "OpenCode, reopen closed codes."
+    assert proc_run(file, "alpha beta") == "beta release gamma"
+    assert proc_run("hex => first\nHEX => second", "Hex") == "first"
+}
+
+test "empty replacement deletes and closes up" {
+    let file = "thank you =>"
+    assert proc_run(file, "Thank you.") == ""
+    assert proc_run(file, "Hello. Thank you. Bye.") == "Hello. Bye."
+    assert proc_run(file, "I think so, thank you.") == "I think so."
+}
+
+test "terms restore only a distinctive spelling" {
+    let file = "TypeScript\nNext.js\nREST API\nReact\nmid\nrest api => other"
+    assert proc_run("TypeScript\nNext.js\nReact\nmid", "typescript and next.js react Mid") == "TypeScript and Next.js react Mid"
+    assert proc_run(file, "a rest api") == "a other"
+}
+
+test "fillers" {
+    assert proc_run("", "Um, the build passed.") == "The build passed."
+    assert proc_run("", "I, um, uh, think so, um.") == "I, think so."
+    assert proc_run("", "uh-huh, the ER umbrella") == "uh-huh, the ER umbrella"
+    assert proc_run("", "One.\nUm two") == "One.\nTwo"
+}
+
+test "repeats" {
+    assert proc_run("", "The the cat and and um and the dog.") == "The cat and the dog."
+    assert proc_run("", "We want a... A break, that that La La Land.") == "We want a break, that that La La Land."
+}
+
+test "steps can be turned off and on" {
+    let v = Vocabulary.parse("GitHub")
+    let raw = Processing { cleanup: false }
+    assert raw.apply(v, "Um the the github.") == "Um the the GitHub."
+    let quiet = Processing { lowercase: true, no_final_period: true }
+    assert quiet.apply(v, "Push to github. ") == "push to github"
+    assert quiet.apply(v, "Really?") == "really?"
+    assert quiet.apply(v, "Wait...") == "wait..."
+}
+
+test "other scripts keep their words whole and lose their own full stop" {
+    let p = Processing { no_final_period: true, hindi_letters: false }.suited("hi")
+    let v = Vocabulary.parse("क => X\nस => Y\nग्रीनलैंड => Greenland")
+    assert p.apply(v, "ग्रीनलैंड में क्या सड़क है।") == "Greenland में क्या सड़क है"
+    assert p.apply(v, "um um") == "um um"
+    assert p.apply(v, "یہ ہے۔") == "یہ ہے"
+}
+
+test "other languages are written in English letters only once switched on" {
+    let v = Vocabulary.parse("")
+    assert Processing {}.suited("ru").apply(v, "да") == "да"
+    let on = Processing { letters: letters_bit("ru") | letters_bit("sr") }
+    assert on.suited("ru").apply(v, "да") == "da"
+    assert on.suited("sr").apply(v, "да") == "da"
+    assert on.suited("sr_latn").apply(v, "да") == "да"
+    assert on.suited("uk").apply(v, "да") == "да"
+}

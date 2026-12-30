@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-inter), "Segoe UI", sans-serif;
+  --font-mono: Consolas, ui-monospace, monospace;
+}
+
+@theme {
+  --color-canvas: #ffffff;
+  --color-ink: #111111;
+  --color-accent: #1a4be0;
+  --color-surface: #f4f4f4;
+  --color-muted: #666666;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; color-scheme: light; }
+  h1, h2, h3 { text-wrap: balance; }
+  :focus-visible { outline: 3px solid #1a4be0; outline-offset: 3px; }
+  button { cursor: pointer; }
+  ::selection { background: var(--color-accent); color: #fff; }
+  a { text-underline-offset: 3px; }
+  body { -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::after { transition: none !important; animation: none !important; }
+}
+
+.float-place {
+  position: absolute;
+  width: 300px;
+  left: var(--mx);
+  top: var(--my);
+  translate: -50% -50%;
+  scale: var(--k);
+  transition: left 1.1s cubic-bezier(.2, .8, .2, 1), top 1.1s cubic-bezier(.2, .8, .2, 1), opacity 1.1s, filter 1.1s;
+  @starting-style { left: 50%; top: 50%; opacity: 0; filter: blur(12px); }
+}
+@media (min-width: 1024px) {
+  .float-place { left: var(--x); top: var(--y); scale: calc(var(--k) * var(--s)); }
+}
+.float-drift { animation: float 7s ease-in-out infinite alternate; }
+@keyframes float {
+  from { transform: perspective(900px) rotateY(var(--ry)) rotate(var(--rz)) translate(-6px, -12px); }
+  to { transform: perspective(900px) rotateY(calc(var(--ry) * .45)) rotate(calc(var(--rz) * .5)) translate(8px, 14px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .float-drift { transform: perspective(900px) rotateY(var(--ry)) rotate(var(--rz)); }
+}
+
+.btn-solid, .btn-soft { border-radius: 10px; transition: translate .1s ease-out, box-shadow .1s ease-out, background-color .15s; }
+.btn-solid { background: var(--color-ink); color: #fff; box-shadow: 0 2px 0 rgb(0 0 0 / .35); }
+.btn-soft { background: #fff; box-shadow: inset 0 0 0 1px rgb(17 17 17 / .16), 0 2px 0 rgb(17 17 17 / .1); }
+.btn-solid:hover { background: #2b2b2b; }
+.btn-soft:hover { background: var(--color-surface); }
+.btn-solid:active { translate: 0 2px; box-shadow: 0 0 0 rgb(0 0 0 / .35); }
+.btn-soft:active { translate: 0 2px; box-shadow: inset 0 0 0 1px rgb(17 17 17 / .16); }
+
+.sheet { box-shadow: 0 0 0 1px rgb(17 17 17 / .1); }
+.key {
+  display: grid; height: 3.5rem; place-items: end start; border-radius: 8px; background: #fff; padding: .5rem; font-size: .75rem; color: var(--color-muted);
+  box-shadow: 0 0 0 1px rgb(17 17 17 / .1), 0 3px 0 rgb(17 17 17 / .14);
+}
+.alt { height: 3.5rem; translate: 0 3px; }
+
+[data-live] .alt { animation: press 4s ease-in-out infinite; }
+[data-live] .say { animation: say 4s steps(25) infinite; }
+[data-live] .shackle { animation: lock 4s infinite; }
+[data-live] .body { animation: clunk 4s ease-out infinite; }
+[data-live] .marquee { animation: marquee 30s linear infinite; }
+[data-live] .marquee-back { animation-direction: reverse; }
+@keyframes press { 0%, 8%, 70%, 100% { translate: 0 0; } 14%, 62% { translate: 0 3px; } }
+@keyframes say { 0%, 14% { clip-path: inset(0 100% 0 0); } 45%, 100% { clip-path: inset(0); } }
+@keyframes lock { 0% { translate: 0 0; } 10%, 30% { translate: 0 -24px; animation-timing-function: cubic-bezier(.7, 0, 1, 1); } 40%, 100% { translate: 0 0; } }
+@keyframes clunk { 0%, 39%, 54%, 100% { translate: 0 0; } 44% { translate: 0 5px; } }
+@keyframes marquee { to { translate: -50% 0; } }
+.word { display: inline-block; animation: word .35s ease-out backwards; }
+.rise { display: inline-block; animation: word .8s cubic-bezier(.2, .8, .2, 1) backwards; }
+@keyframes word { from { translate: 0 .5em; opacity: 0; filter: blur(6px); } }
+.keyhole { mask: url(/assets/open-source.svg) center / contain no-repeat; }
+[data-live] .cell { animation: cell .4s ease-out backwards; }
+[data-live] .step { animation: step .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+[data-live] .scroll-code { animation: scroll-code 30s linear infinite; }
+@keyframes cell { from { scale: 0; } }
+@keyframes step { from { translate: -10px 0; opacity: 0; } }
+@keyframes scroll-code { to { translate: 0 -50%; } }

@@ -1,0 +1,79 @@
+namespace pippo
+
+priv fn fixes(pasted: str, after: str) -> str {
+    let lines: Vec<str> = []
+    for fix in learn_corrections(pasted, after) {
+        lines.push("${fix.heard} => ${fix.written}")
+    }
+    std.text.join(lines, "; ")
+}
+
+test "spelling fixes are found" {
+    assert fixes("I had a capuchin today.", "I had a Cappuccino today.") == "capuchin => Cappuccino"
+    assert fixes("Ask cloud to do it", "Ask Claude to do it") == "cloud => Claude"
+    assert fixes("Deploy it with cube cuddle now", "Deploy it with kubectl now") == "cube cuddle => kubectl"
+    assert fixes("We use open code daily", "We use OpenCode daily") == "open code => OpenCode"
+    assert fixes("Ping jon smyth about it please", "Ping John Smith about it please") == "jon smyth => John Smith"
+    assert fixes("Meet Sagnick, then Priyah and go", "Meet Sagnik, then Priya and go") == "sagnick => Sagnik; priyah => Priya"
+}
+
+test "words typed after the text and line ends do not hide a fix" {
+    assert fixes("Ask cloud now.", "Ask Claude now. And more words after it") == "cloud => Claude"
+    assert fixes("Hi\nask cloud\nnow", "Hi\r\nask Claude\r\nnow") == "cloud => Claude"
+    assert fixes("Ask cloud.", "") == ""
+}
+test "other edits are ignored" {
+    // Case and punctuation only.
+    assert fixes("ask claude, dont wait", "Ask Claude. Don't wait!") == ""
+    // Deletions and insertions.
+    assert fixes("ask the big robot now", "ask the robot now") == ""
+    assert fixes("ask the robot now", "please ask the robot right now") == ""
+    // Another word altogether.
+    assert fixes("meet me on Monday morning", "meet me on Friday morning") == ""
+    // Everyday words and grammar.
+    assert fixes("put it over their", "put it over there") == ""
+    assert fixes("I want to right it", "I want to write it") == ""
+    assert fixes("run the build", "run the builds") == ""
+    assert fixes("we deploy it", "we deployed it") == ""
+    // Numbers.
+    assert fixes("version 1234 is out", "version 1235 is out") == ""
+    // A rewrite.
+    assert fixes("alpha bravo charlie delta", "alfa brava charly delta") == ""
+    assert fixes("send the report", "could you forward that summary") == ""
+    // Too long a phrase.
+    assert fixes("one two three four five six seven eight nine", "one two thre fou fiv sx seven eight nine") == ""
+}
+
+priv fn cloud() -> Correction { Correction { heard: "cloud", written: "Claude" } }
+
+test "a fix is learned the second time, and not again once removed" {
+    let learned = Learned {}
+    assert !learned.saw(cloud(), false)
+    assert !learned.has("cloud", "Claude")
+    assert learned.saw(cloud(), false)
+    assert learned.has("Cloud", "Claude")
+    assert !learned.has("cloud", "claude")
+    assert !learned.saw(cloud(), true)
+    assert !learned.forget("other", "Thing")
+    assert learned.forget("cloud", "Claude")
+    assert !learned.has("cloud", "Claude")
+    assert !learned.saw(cloud(), false)
+    assert !learned.saw(cloud(), false)
+}
+
+test "different fixes do not add up" {
+    let learned = Learned {}
+    assert !learned.saw(cloud(), false)
+    assert !learned.saw(Correction { heard: "cloud", written: "Cloudy" }, false)
+}
+
+test "what is learned survives a restart without the words seen once" {
+    provide { std.sys.MemFs } {
+        let learned = Learned {}
+        assert !learned.saw(cloud(), false)
+        learned.save("/d/learned.json")?
+        assert !std.sys.Fs.read_text("/d/learned.json")?.contains("Claude")
+        let again = Learned.load("/d/learned.json")
+        assert again.saw(cloud(), false)
+    }
+}

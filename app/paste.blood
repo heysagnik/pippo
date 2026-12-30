@@ -1,0 +1,156 @@
+namespace pippo
+
+// Pasting: each wait is a stage that a later tick finishes.
+
+@derive(Copy, Eq, Show)
+priv enum PasteStage {
+    Free
+    Focusing { until_ms: u64 }
+    Modifiers { since_ms: u64 }
+    Delaying { until_ms: u64, plan: PastePlan }
+}
+
+priv struct PasteItem {
+    heard: Heard
+    copy_only: bool
+    /// Pasted before, so it is in the history already.
+    again: bool = false
+}
+
+priv fn app_window(io: DeskCall -> DeskReply, hwnd: u64) -> PasteWindow {
+    match io(.Window { hwnd }) { .Window(w) => w, _ => PasteWindow {} }
+}
+
+priv fn app_paste(io: DeskCall -> DeskReply, mut app: App) {
+    let now = app_num(io, .Now)
+    match app.stage {
+        .Free => app_paste_begin(io, mut app, now),
+        .Focusing { until_ms } => {
+            if now >= until_ms || !app_window(io, app_num(io, .Foreground)).shell {
+                app.stage = .Modifiers { since_ms: now }
+            }
+        },
+        .Modifiers { since_ms } => {
+            let held = app_flag(io, .ModifiersHeld)
+            let shortcut = app.hotkey.phase is .Holding { .. }
+            if paste_modifier_wait(held, shortcut, now.saturating_sub(since_ms)) != .Poll {
+                app_paste_write(io, mut app, now)
+            }
+        },
+        .Delaying { until_ms, plan } => {
+            if now >= until_ms {
+                app_paste_send(io, mut app, plan, now)
+            }
+        },
+    }
+}
+
+priv fn app_paste_begin(io: DeskCall -> DeskReply, mut app: App, now: u64) {
+    if app.pastes.is_empty() {
+        return
+    }
+    let item = (try app.pastes.remove(0)).ok()
+    let .Some(next) = item else { return }
+    app.current = next.heard.clone()
+    app.current_again = next.again
+    if next.copy_only {
+        app_do(io, .ClipboardSet { text: app.current.text.clone() })
+        app_keep(io, mut app)
+        return
+    }
+    app.paste_revision = app.activity
+    app.before_seq = app_seq(io, .ClipboardSeq)
+    // Our own text still being there means the saved snapshot is the one to
+    // bring back; taking another would overwrite it with that text.
+    app.previous = .None
+    if app.our_seq != .Some(app.before_seq) {
+        if app_flag(io, .ClipboardSnapshot) {
+            app.previous = .Some(1)
+        }
+    }
+    if app_window(io, app_num(io, .Foreground)).shell && app.return_to != 0 {
+        app_do(io, .FocusWindow { hwnd: app.return_to })
+        app.stage = .Focusing { until_ms: now + APP_FOCUS_MS }
+    } else {
+        app.stage = .Modifiers { since_ms: now }
+    }
+}
+
+priv fn app_delivered(io: DeskCall -> DeskReply, mut app: App) {
+    if app.current_again {
+        return
+    }
+    app.last = app.current.text.clone()
+    let hwnd = app_num(io, .Foreground)
+    app_do(io, .Delivered { heard: app.current.clone(), hwnd })
+}
+
+priv fn app_keep(io: DeskCall -> DeskReply, mut app: App) {
+    app_delivered(io, mut app)
+    app.restore.keep()
+    app.our_seq = .None
+    app.continuation.clear()
+    app.stage = .Free
+}
+
+priv fn app_paste_write(io: DeskCall -> DeskReply, mut app: App, now: u64) {
+    if app_seq(io, .ClipboardSeq) != app.before_seq {
+        // Someone copied something meanwhile: leave their clipboard alone. The text
+        // is still in the history and on the paste-last shortcut.
+        app_keep(io, mut app)
+        return
+    }
+    let hwnd = app_num(io, .Foreground)
+    app.joined = app.continuation.join(app.paste_revision, app.current.text)
+    let decision = paste_decide(app.joined, app_window(io, hwnd))
+    if decision == .Nothing {
+        app.stage = .Free
+        return
+    }
+    let after = app_seq(io, .ClipboardSet { text: app.joined.clone() })
+    if after == 0 {
+        app_keep(io, mut app)
+        return
+    }
+    let .Send { plan } = decision else {
+        app_keep(io, mut app)
+        return
+    }
+    if app_flag(io, .WindowElevated { hwnd }) {
+        app_keep(io, mut app)
+        return
+    }
+    let previous = std.mem.replace(mut app.previous, .None)
+    app.restore_generation = app.restore.register(previous, app.before_seq, after)
+    app.our_seq = .Some(after)
+    if plan.delay_ms == 0 {
+        app_paste_send(io, mut app, plan, now)
+    } else {
+        app.stage = .Delaying { until_ms: now + plan.delay_ms, plan }
+    }
+}
+
+priv fn app_paste_send(io: DeskCall -> DeskReply, mut app: App, plan: PastePlan, now: u64) {
+    if !app_flag(io, .SendPaste) {
+        app_keep(io, mut app)
+        return
+    }
+    app.restore_at = now + plan.restore_ms
+    app.continuation.record(app.paste_revision, app.joined)
+    app_delivered(io, mut app)
+    app_watch_start(io, mut app, now)
+    app.stage = .Free
+}
+
+priv fn app_restore(io: DeskCall -> DeskReply, mut app: App) {
+    // A paste in flight holds the restore back, as it would a lock.
+    let .Some(seq) = app.our_seq else { return }
+    if app.stage != .Free || app_num(io, .Now) < app.restore_at {
+        return
+    }
+    app.our_seq = .None
+    match app.restore.decide(app.restore_generation, app_seq(io, .ClipboardSeq)) {
+        .Restore { .. } => app_do(io, .ClipboardRestore { expected_seq: seq }),
+        .Superseded | .Changed | .Nothing => {},
+    }
+}

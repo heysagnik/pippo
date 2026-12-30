@@ -1,0 +1,14 @@
+namespace pippo
+
+// Malayalam to Latin letters (Manglish), spelled the way it is typed in chat.
+
+priv const MALAYALAM_WORDS: str = " ഞാൻ=njan നീ=nee എന്താ=entha എന്ത്=enthu എങ്ങനെ=engane ഉണ്ട്=undu ഇല്ല=illa അതെ=athe സുഖമാണോ=sukhamano നന്ദി=nandi മലയാളം=malayalam കൊച്ചി=Kochi "
+
+priv const MALAYALAM_LOANS: str = " ഓഫീസ്=office മീറ്റിംഗ്=meeting മീറ്റിങ്=meeting കോൾ=call മെസേജ്=message ഇമെയിൽ=email മെയിൽ=mail ഫോൺ=phone മൊബൈൽ=mobile ലാപ്ടോപ്പ്=laptop കമ്പ്യൂട്ടർ=computer ടൈം=time പ്ലീസ്=please സോറി=sorry താങ്ക്സ്=thanks ഓക്കേ=okay ഓക്കെ=okay ഹലോ=hello ഹായ്=hi ബൈ=bye പ്രൊജക്റ്റ്=project റിപ്പോർട്ട്=report ഫയൽ=file ലിങ്ക്=link ഗ്രൂപ്പ്=group ടീം=team മാനേജർ=manager സ്കൂൾ=school കോളേജ്=college ക്ലാസ്=class ഡോക്ടർ=doctor ട്രെയിൻ=train ബസ്=bus ടിക്കറ്റ്=ticket ഓൺലൈൻ=online ഓർഡർ=order ബാങ്ക്=bank അപ്ഡേറ്റ്=update വീഡിയോ=video ഫോട്ടോ=photo മൂവി=movie പാർട്ടി=party ലഞ്ച്=lunch ഡിന്നർ=dinner പ്ലാൻ=plan ക്യാൻസൽ=cancel ചെക്ക്=check സെൻഡ്=send ഫ്രീ=free ബിസി=busy ലേറ്റ്=late സർ=sir "
+
+priv const MALAYALAM_ENDINGS: str = "ിലേക്ക്=ilekku|ിൽ=il|ില്=il|ിന്=inu|ുകൾ=ukal|ൽ=il"
+
+/// `text` with its Malayalam words and digits in Latin script.
+pub fn malayalam_text(text: str) -> str {
+    drav_text(Drav { base: 0x0D00, words: MALAYALAM_WORDS.clone(), loans: MALAYALAM_LOANS.clone(), endings: MALAYALAM_ENDINGS.clone() }, text)
+}

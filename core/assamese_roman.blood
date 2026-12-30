@@ -1,0 +1,14 @@
+namespace pippo
+
+// Assamese to Latin letters, spelled the way it is typed in chat.
+
+/// Words the rules would misspell. Keys carry no nukta.
+priv const ASSAMESE_WORDS: str = " মই=moi তই=toi তুমি=tumi আপুনি=apuni আমি=ami সি=xi তাই=tai কি=ki নাই=nai আছে=ase আছা=asa কেনে=kene কেনেকৈ=kenekoi ককত=kot ইযাত=iyat আজি=aji কালি=kali ভাল=bhal ঠিক=thik হয=hoy নহয=nohoy খুব=khub বহুত=bohut অসম=Assam অসমীযা=Assamese "
+
+/// English words in Assamese spelling.
+priv const ASSAMESE_LOANS: str = " অফিচ=office মিটিং=meeting কল=call মেছেজ=message ইমেইল=email ফোন=phone মোবাইল=mobile লেপটপ=laptop কম্পিউটাৰ=computer টাইম=time প্লিজ=please চৰি=sorry থেংক=thank থেংকছ=thanks অকে=okay হেল্ল=hello বাই=bye প্ৰজেক্ট=project ৰিপৰ্ট=report ফাইল=file লিংক=link গ্ৰুপ=group টিম=team মেনেজাৰ=manager স্কুল=school কলেজ=college ক্লাছ=class এক্সাম=exam টেষ্ট=test ডাক্তৰ=doctor হস্পিটেল=hospital ট্ৰেইন=train বাছ=bus টিকট=ticket ষ্টেচন=station মাৰ্কেট=market অনলাইন=online অৰ্ডাৰ=order পেমেণ্ট=payment বেংক=bank একাউণ্ট=account পাছৱৰ্ড=password আপডেট=update ডাউনলোড=download আপলোড=upload ইণ্টাৰনেট=internet ভিডিঅ=video ফটো=photo গেম=game মুভি=movie পাৰ্টি=party উইকেণ্ড=weekend চানডে=Sunday মানডে=Monday প্লেন=plan কেনচেল=cancel কনফাৰ্ম=confirm চেক=check চেণ্ড=send শ্বেযাৰ=share ষ্টাৰ্ট=start প্ৰব্লেম=problem ফ্ৰী=free বিজি=busy লেট=late ছাৰ=sir "
+
+/// `text` with its Assamese words, digits and full stops in Latin script.
+pub fn assamese_text(text: str) -> str {
+    indic_text(text, .Assamese, ASSAMESE_WORDS, ASSAMESE_LOANS, "ত=ot|লৈ=loi|ৰ=or|টো=tu|খন=khon")
+}

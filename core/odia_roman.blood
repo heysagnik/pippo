@@ -1,0 +1,14 @@
+namespace pippo
+
+// Odia to Latin letters, spelled the way it is typed in chat.
+
+/// Words the rules would misspell. Keys carry no nukta.
+priv const ODIA_WORDS: str = " ମୁଁ=mu ତୁମେ=tume ଆପଣ=apana ଆମେ=ame କଣ=kana ନାହିଁ=nahin ହଁ=han ଅଛି=achi ଅଛନ୍ତି=achanti କେମିତି=kemiti କେଉଁଠି=keunthi ଏଠି=ethi ଆଜି=aji କାଲି=kali ଭଲ=bhala ଠିକ=thik ଓଡିଶା=Odisha ଓଡିଶା=Odisha ଓଡିଆ=Odia "
+
+/// English words in Odia spelling.
+priv const ODIA_LOANS: str = " ଅଫିସ=office ମିଟିଂ=meeting କଲ=call ମେସେଜ=message ଇମେଲ=email ଫୋନ=phone ମୋବାଇଲ=mobile ଲାପଟପ=laptop କମ୍ପ୍ୟୁଟର=computer ଟାଇମ=time ପ୍ଲିଜ=please ସରି=sorry ଥ୍ୟାଙ୍କ=thank ଥ୍ୟାଙ୍କସ=thanks ଓକେ=okay ହେଲୋ=hello ବାଏ=bye ପ୍ରୋଜେକ୍ଟ=project ରିପୋର୍ଟ=report ଫାଇଲ=file ଲିଙ୍କ=link ଗ୍ରୁପ=group ଟିମ=team ମ୍ୟାନେଜର=manager ସ୍କୁଲ=school କଲେଜ=college କ୍ଲାସ=class ଏକ୍ଜାମ=exam ଟେଷ୍ଟ=test ଡାକ୍ତର=doctor ହସ୍ପିଟାଲ=hospital ଟ୍ରେନ=train ବସ=bus ଟିକେଟ=ticket ଷ୍ଟେସନ=station ମାର୍କେଟ=market ଅନଲାଇନ=online ଅର୍ଡର=order ପେମେଣ୍ଟ=payment ବ୍ୟାଙ୍କ=bank ଆକାଉଣ୍ଟ=account ପାସୱାର୍ଡ=password ଅପଡେଟ=update ଡାଉନଲୋଡ=download ଅପଲୋଡ=upload ଇଣ୍ଟରନେଟ=internet ଭିଡିଓ=video ଫଟୋ=photo ଗେମ=game ମୁଭି=movie ପାର୍ଟି=party ୱିକେଣ୍ଡ=weekend ସଣ୍ଡେ=Sunday ମଣ୍ଡେ=Monday ପ୍ଲାନ=plan କ୍ୟାନସଲ=cancel କନଫର୍ମ=confirm ଚେକ=check ସେଣ୍ଡ=send ସେୟାର=share ଷ୍ଟାର୍ଟ=start ପ୍ରୋବ୍ଲେମ=problem ଫ୍ରି=free ବିଜି=busy ଲେଟ=late ସାର=sir "
+
+/// `text` with its Odia words, digits and full stops in Latin script.
+pub fn odia_text(text: str) -> str {
+    indic_text(text, .Odia, ODIA_WORDS, ODIA_LOANS, "ରେ=re|କୁ=ku|ର=ra|ଟା=ta|ରୁ=ru")
+}

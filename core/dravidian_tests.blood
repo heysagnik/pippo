@@ -1,0 +1,33 @@
+namespace pippo
+
+priv fn drav_check(text: fn(str) -> str, pairs: Vec<(str, str)>) -> Vec<str> {
+    let wrong: Vec<str> = []
+    for pair in pairs {
+        let (from, want) = pair
+        let got = text(from)
+        if got != want {
+            wrong.push("$from: $got, not $want")
+        }
+    }
+    wrong
+}
+
+test "Tanglish spelling, loans and pass-through" {
+    let wrong = drav_check(tamil_text, [("நான்", "naan"), ("அம்மா", "amma"), ("தம்பி", "thambi"), ("அது", "adhu"), ("வந்து", "vandhu"), ("எங்க", "enga"), ("பாட்டு", "paattu"), ("நன்றி", "nandri"), ("பச்சை", "pachai"), ("மஞ்சள்", "manjal"), ("ஆபீஸ்ல மீட்டிங் ௫ மணி", "office la meeting 5 mani"), ("ஆபீஸுக்கு", "office ku"), ("Hello, world.", "Hello, world."), ("\u{BA4}\u{BC6}\u{BBE}\u{BB2}\u{BCD}", "thol")])
+    assert wrong == []
+}
+
+test "Telugu spelling and loans" {
+    let wrong = drav_check(telugu_text, [("అమ్మ", "amma"), ("వచ్చు", "vacchu"), ("పండు", "pandu"), ("గుంపు", "gumpu"), ("ఆఫీసులో మీటింగ్", "office lo meeting"), ("ల్యాప్\u{200C}టాప్", "laptop"), ("౧౨ ok", "12 ok")])
+    assert wrong == []
+}
+
+test "Kannada spelling and loans" {
+    let wrong = drav_check(kannada_text, [("ಅಮ್ಮ", "amma"), ("ಊಟ", "oota"), ("ಬಂದೆ", "bande"), ("ಆಫೀಸ್ನಲ್ಲಿ", "office alli"), ("ಫೋನ್ ಮಾಡಿ", "phone maadi"), ("\u{C95}\u{CC6}\u{CC2}\u{CD5}", "ko")])
+    assert wrong == []
+}
+
+test "Manglish spelling, chillus and loans" {
+    let wrong = drav_check(malayalam_text, [("അത്", "athu"), ("അവൻ", "avan"), ("നിങ്ങൾ", "ningal"), ("വീട്", "veedu"), ("എന്റെ", "ente"), ("പാറ്റ", "paatta"), ("മരം", "maram"), ("ഓഫീസിൽ", "office il"), ("അവന\u{D4D}\u{200D}", "avan"), ("see you", "see you")])
+    assert wrong == []
+}

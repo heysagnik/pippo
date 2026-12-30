@@ -1,0 +1,131 @@
+namespace pippo
+
+// Windows key codes and window names. Blood's `@target` cannot gate plain code,
+// so another OS has to supply these names in place of this file.
+
+/// Left Alt, the default shortcut.
+pub const HOTKEY_VK: u32 = 0xA4
+pub const KEY_ESCAPE: u32 = 0x1B
+pub const KEY_SPACE: u32 = 0x20
+pub const KEY_F4: u32 = 0x73
+
+/// The virtual key a click is reported as; the hook only queues keyboard events.
+pub const KEY_MOUSE: u32 = 0x01
+
+/// Some senders use the side-less Shift, Ctrl and Alt; they count as the left ones.
+pub fn key_sided(vk: u32) -> u32 {
+    if vk >= 0x10 && vk <= 0x12 { 0xA0 + (vk - 0x10) * 2 } else { vk }
+}
+
+pub fn key_is_shift(vk: u32) -> bool { vk == 0xA0 || vk == 0xA1 }
+
+pub fn key_is_ctrl(vk: u32) -> bool { vk == 0xA2 || vk == 0xA3 }
+
+pub fn key_is_alt(vk: u32) -> bool { vk == 0xA4 || vk == 0xA5 }
+
+pub fn key_is_windows(vk: u32) -> bool { vk == 0x5B || vk == 0x5C }
+
+/// F1 to F24.
+pub fn key_is_function(vk: u32) -> bool { vk >= 0x70 && vk <= 0x87 }
+
+/// What apps commonly do on Ctrl with a letter; empty when nothing shared.
+pub fn key_ctrl_use(vk: u32) -> str {
+    match vk {
+        0x41 => "Select all",
+        0x42 => "Bold",
+        0x43 => "Copy",
+        0x46 => "Find",
+        0x49 => "Italic",
+        0x4E => "New",
+        0x4F => "Open",
+        0x50 => "Print",
+        0x52 => "Reload",
+        0x53 => "Save",
+        0x54 => "New tab",
+        0x55 => "Underline",
+        0x56 => "Paste",
+        0x57 => "Close tab",
+        0x58 => "Cut",
+        0x59 => "Redo",
+        0x5A => "Undo",
+        _ => "",
+    }
+}
+
+/// The same for a function key alone.
+pub fn key_function_use(vk: u32) -> str {
+    match vk {
+        0x70 => "Help",
+        0x71 => "Rename",
+        0x74 => "Refresh",
+        0x7A => "Full screen",
+        _ => "",
+    }
+}
+
+/// The name of a key a shortcut may use, punctuation as on a US keyboard; empty
+/// for any other.
+pub fn key_name(vk: u32) -> str {
+    if key_is_function(vk) {
+        return "F${vk - 0x6F}"
+    }
+    if (vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') {
+        let name = ""
+        std.text.push_char(mut name, std.text.Char(vk))
+        return name
+    }
+    match vk {
+        0x20 => "Space",
+        0x5B => "Left Win",
+        0x5C => "Right Win",
+        0xA0 => "Left Shift",
+        0xA1 => "Right Shift",
+        0xA2 => "Left Ctrl",
+        0xA3 => "Right Ctrl",
+        0xA4 => "Left Alt",
+        0xA5 => "Right Alt",
+        0xBA => ";",
+        0xBB => "=",
+        0xBC => ",",
+        0xBD => "-",
+        0xBE => ".",
+        0xBF => "/",
+        0xC0 => "`",
+        0xDB => "[",
+        0xDC => "\\",
+        0xDD => "]",
+        0xDE => "'",
+        _ => "",
+    }
+}
+
+pub fn key_is_mouse(vk: u32) -> bool {
+    vk == KEY_MOUSE || vk == 0x02 || vk == 0x04 || vk == 0x05 || vk == 0x06
+}
+
+pub fn key_is_modifier(vk: u32) -> bool {
+    (vk >= 0x10 && vk <= 0x12) || (vk >= 0xA0 && vk <= 0xA5) || key_is_windows(vk)
+}
+
+/// AltGr sends a fake Left Ctrl first, marked by bit 0x200 of its scan code.
+pub fn key_is_phantom(event: KeyEvent) -> bool {
+    event.vk == 0xA2 && (event.scan & 0x200) != 0
+}
+
+/// What kind of paste target a window is. `process` is the executable name,
+/// with any case and extension; no window at all counts as the shell.
+pub fn paste_window(present: bool, class_name: str, process: str) -> PasteWindow {
+    let name = std.text.ascii_lower_str(process)
+    if name.ends_with(".exe") {
+        name = name[0..name.len() - 4].clone()
+    }
+    // The desktop, the taskbars and the tray overflow swallow a paste.
+    let class = std.text.ascii_lower_str(class_name)
+    let shell_class = class == "progman" || class == "workerw" || class == "shell_traywnd" || class == "shell_secondarytraywnd" || class == "toplevelwindowforoverflowxamlisland"
+    let terminal = class == "consolewindowclass" || class == "cascadia_hosting_window_class" || class == "virtualconsoleclass" || class == "mintty" || class == "putty" || name == "alacritty" || name == "wezterm-gui"
+    PasteWindow {
+        terminal,
+        shell: !present || (name == "explorer" && shell_class),
+        remote: name == "mstsc" || name == "msrdc" || name == "horizon-client" || name == "vmware-view",
+    }
+}

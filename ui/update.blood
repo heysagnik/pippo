@@ -1,0 +1,566 @@
+namespace pippo
+
+// What each message does to the model and to the files in the data folder.
+
+pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect needs { std.sys.Fs } {
+    if !(msg is .Clear) && !(msg is .Level { .. }) && !(msg is .Show(_)) && !(msg is .Release(_)) {
+        m.clearing = false
+    }
+    if !(msg is .ForgetLearned) && !(msg is .Level { .. }) && !(msg is .Show(_)) && !(msg is .Release(_)) {
+        m.forgetting = false
+    }
+    // The recorder keeps every key to itself, so it must not outlive its row.
+    if msg is .Past(_) || msg is .Hide || msg is .SetupBack || msg is .SetupNext || msg is .Models(_) || msg is .Page(_) || msg is .Find(_) || msg is .Sounds(_) {
+        m.recording = .None
+    }
+    match move msg {
+        .Open => {
+            m.open = true
+            m.prune(now_ms)
+        },
+        .Hide => {
+            m.open = false
+            m.menu = .None
+        },
+        .Page(page) => {
+            m.page = page
+            m.find = ""
+            m.menu = .None
+        },
+        .Find(text) => {
+            m.find = text.clone()
+            m.menu = .None
+        },
+        .Quit => return .Quit,
+        .Show(overlay) => { m.overlay = overlay },
+        .Level { power, samples } => m.wave.hear(power, samples),
+        .Delivered { heard, app } => {
+            if m.setup is .Some(found) {
+                let setup = found.clone()
+                setup.practice = heard.text.clone()
+                m.setup = .Some(setup)
+            }
+            if m.settings.history != .Off {
+                m.history.add(now_ms, heard, app, m.settings.history)
+                ui_save_history(mut m)
+            } else if !heard.clip.is_empty() {
+                clip_delete(m.folder, heard.clip)
+            }
+        },
+        .Listen(on) => return .Listen(on),
+        .Listening(on) => { m.listening = on },
+        .UseMicrophone(id) => {
+            // The menu stays open, so its meter shows what the new one hears.
+            m.settings.microphone = id.clone()
+            m.settings.microphone_name = ""
+            for mic in m.mics {
+                if mic.id == id {
+                    m.settings.microphone_name = mic.name.clone()
+                }
+            }
+            ui_save_settings(mut m)
+        },
+        .ToggleAvoidBluetooth => {
+            m.settings.avoid_bluetooth = !m.settings.avoid_bluetooth
+            ui_save_settings(mut m)
+        },
+        .ToggleMicReady => {
+            m.settings.mic_ready = !m.settings.mic_ready
+            ui_save_settings(mut m)
+        },
+        .UsePlace(place) => {
+            m.menu = .None
+            m.settings.place = place
+            ui_save_settings(mut m)
+        },
+        .Sounds(open) => { m.sounds_open = open },
+        .ToggleSounds => {
+            m.settings.sounds.on = !m.settings.sounds.on
+            ui_save_settings(mut m)
+        },
+        .UseSound(kind) => {
+            if !m.settings.sounds.on {
+                return .None
+            }
+            m.settings.sounds.kind = kind
+            ui_save_settings(mut m)
+            return .Sound
+        },
+        .Volume { percent, done } => {
+            if !m.settings.sounds.on {
+                return .None
+            }
+            m.settings.sounds.volume = percent
+            if done {
+                ui_save_settings(mut m)
+                return .Sound
+            }
+        },
+        .LowerTo { percent, done } => {
+            m.settings.lower_to = percent
+            if done {
+                ui_save_settings(mut m)
+            }
+        },
+        .UseOthers(others) => {
+            m.menu = .None
+            m.settings.others = others
+            ui_save_settings(mut m)
+        },
+        .ToggleLogin => return .Login(!m.login),
+        .ToggleListenAtStart => {
+            m.settings.listen_at_start = !m.settings.listen_at_start
+            ui_save_settings(mut m)
+        },
+        .ToggleCleanup => {
+            m.settings.output.cleanup = !m.settings.output.cleanup
+            ui_save_settings(mut m)
+            return .Configure
+        },
+        .ToggleLowercase => {
+            m.settings.output.lowercase = !m.settings.output.lowercase
+            ui_save_settings(mut m)
+            return .Configure
+        },
+        .ToggleFinalPeriod => {
+            m.settings.output.no_final_period = !m.settings.output.no_final_period
+            ui_save_settings(mut m)
+            return .Configure
+        },
+        .ToggleRomanize => {
+            if m.romanizing() == "mr" {
+                m.settings.output.marathi_letters = !m.settings.output.marathi_letters
+            } else {
+                m.settings.output.hindi_letters = !m.settings.output.hindi_letters
+            }
+            ui_save_settings(mut m)
+            return .Configure
+        },
+        .ToggleRomanizeBengali => {
+            m.settings.output.bengali_letters = !m.settings.output.bengali_letters
+            ui_save_settings(mut m)
+            return .Configure
+        },
+        .ToggleLetters(code) => {
+            m.settings.output.letters = m.settings.output.letters ^ letters_bit(code)
+            ui_save_settings(mut m)
+            return .Configure
+        },
+        .ToggleLearn => {
+            m.settings.learn = !m.settings.learn
+            ui_save_settings(mut m)
+        },
+        .Corrected(corrections) => {
+            if !m.settings.learn || m.words_locked {
+                return .None
+            }
+            let added = false
+            for correction in corrections {
+                let taken = false
+                for word in m.words {
+                    taken = taken || learn_same(word.heard.trim(), correction.heard)
+                }
+                if m.learned.saw(correction, taken) {
+                    m.words.push(UiWord { heard: correction.heard.clone(), written: correction.written.clone() })
+                    added = true
+                }
+            }
+            ui_save_learned(mut m)
+            if added {
+                ui_save_words(mut m)
+                return .Configure
+            }
+        },
+        .SearchWords(text) => { m.words_query = text.clone() },
+        .KeepWord(at) => {
+            if at < m.words.len() {
+                m.learned.keep(m.words[at].heard, m.words[at].written)
+                ui_save_learned(mut m)
+            }
+        },
+        .AllowAgain(at) => {
+            m.learned.allow(at)
+            ui_save_learned(mut m)
+        },
+        .ForgetLearned => {
+            if m.words_locked {
+                return .None
+            }
+            if !m.forgetting {
+                m.forgetting = true
+                return .None
+            }
+            m.forgetting = false
+            let at = m.words.len()
+            while at > 0 {
+                at -= 1
+                if m.learned.has(m.words[at].heard, m.words[at].written) {
+                    let _ = try { m.words.remove(at)? }
+                }
+            }
+            m.learned = Learned {}
+            ui_save_learned(mut m)
+            ui_save_words(mut m)
+            return .Configure
+        },
+        .CancelForget => {},
+        .SetupNext => {
+            let .Some(found) = m.setup else { return .None }
+            let setup = found.clone()
+            match setup.step {
+                .Welcome => { setup.step = .Languages },
+                .Languages => return m.setup_languages(),
+                .Microphone => { setup.step = .TryIt },
+                .TryIt => {
+                    m.setup = .None
+                    m.open = false
+                    return .Login(setup.login)
+                },
+            }
+            m.setup = .Some(setup.clone())
+        },
+        .SetupBack => {
+            let .Some(found) = m.setup else { return .None }
+            let setup = found.clone()
+            m.error = ""
+            setup.step = match setup.step { .Welcome | .Languages => .Welcome, .Microphone => .Languages, .TryIt => .Microphone }
+            m.setup = .Some(setup.clone())
+        },
+        .SetupPick(file) => {
+            let .Some(found) = m.setup else { return .None }
+            let setup = found.clone()
+            if m.download is .Some(_) {
+                return .None
+            }
+            if setup.picked.contains(file) {
+                setup.picked.retain { f => f != file }
+            } else {
+                setup.picked.push(file.clone())
+            }
+            m.error = ""
+            m.setup = .Some(setup.clone())
+        },
+        .SetupMore => {
+            let .Some(found) = m.setup else { return .None }
+            let setup = found.clone()
+            setup.more = true
+            m.setup = .Some(setup)
+        },
+        .SetupLogin => {
+            let .Some(found) = m.setup else { return .None }
+            let setup = found.clone()
+            setup.login = !setup.login
+            m.setup = .Some(setup.clone())
+        },
+        .WordWritten { at, text } => {
+            if m.words_locked || at >= m.words.len() {
+                return .None
+            }
+            m.edit_word(at, m.words[at].heard.clone(), text.clone())
+            return .Configure
+        },
+        .WordHeard { at, text } => {
+            if m.words_locked || at >= m.words.len() {
+                return .None
+            }
+            m.edit_word(at, text.clone(), m.words[at].written.clone())
+            return .Configure
+        },
+        .AddTerm => {
+            if !m.words_locked {
+                m.words.push(UiWord { heard: "", written: "" })
+                m.words_query = ""
+            }
+        },
+        .RemoveWord(at) => {
+            if m.words_locked || at >= m.words.len() {
+                return .None
+            }
+            let word = m.words.remove(at) ?? UiWord { heard: "", written: "" }
+            if m.learned.forget(word.heard, word.written) {
+                ui_save_learned(mut m)
+            }
+            ui_save_words(mut m)
+            return .Configure
+        },
+        .Search(text) => { m.query = text.clone() },
+        .Past(open) => {
+            m.past_open = open
+            m.query = ""
+            m.prune(now_ms)
+        },
+        .Menu(menu) => { m.menu = if m.menu == menu { .None } else { menu } },
+        .RecordShortcut(slot) => {
+            m.recording = if m.recording == .Some(slot) { .None } else { .Some(slot) }
+            m.recorder_held = []
+            m.recorder_refusal = ""
+            m.menu = .None
+        },
+        .Recorded { slot, step } => match step {
+            .None => {},
+            .Held(keys) => {
+                m.recorder_held = keys.clone()
+                m.recorder_refusal = ""
+            },
+            .Refuse(why) => {
+                m.recorder_held = []
+                m.recorder_refusal = why.clone()
+            },
+            .Take(shortcut) => {
+                m.recording = .None
+                match slot {
+                    .Dictation => { m.settings.shortcut = shortcut },
+                    .PasteLast => { m.settings.paste_last = shortcut },
+                }
+                ui_save_settings(mut m)
+            },
+            .Cancel => { m.recording = .None },
+        },
+        .UseMode(mode) => {
+            m.menu = .None
+            m.settings.mode = mode
+            ui_save_settings(mut m)
+        },
+        .Models(open) => {
+            m.models_open = open
+            m.models_query = ""
+            m.menu = .None
+        },
+        .SearchModels(text) => { m.models_query = text.clone() },
+        .UseModel(at) => {
+            if at < m.models.len() && m.models[at].installed {
+                let speech = m.models[at].start(m.models_query, m.settings.speech.language)
+                m.settings.auto = false
+                return ui_pick_speech(mut m, move speech)
+            }
+        },
+        .UseLanguage(speech) => {
+            m.menu = .None
+            m.settings.auto = false
+            return ui_pick_speech(mut m, speech.clone())
+        },
+        .UseAuto => {
+            m.menu = .None
+            m.settings.auto = true
+            ui_save_settings(mut m)
+            return .Configure
+        },
+        .SpeechReady(speech) => {
+            if m.speech_next == .Some(speech.clone()) {
+                m.speech_next = .None
+                m.settings.speech = speech.clone()
+                ui_save_settings(mut m)
+            }
+        },
+        .SpeechFailed(speech) => {
+            if m.speech_next == .Some(speech.clone()) {
+                m.speech_next = .None
+                m.error = "That model could not be loaded. Delete it and download it again."
+            }
+        },
+        .Download(at) => {
+            if m.download is .None && at < m.models.len() && !m.models[at].installed {
+                let others = false
+                for model in m.models {
+                    others = others || model.installed
+                }
+                let files = m.missing([m.models[at].file.clone()], others)
+                return m.begin_download(files, .Some(at))
+            }
+        },
+        .CancelDownload => return .CancelFetch,
+        .Fetched(result) => {
+            let taken = std.mem.replace(mut m.download, .None)
+            speech_scan(mut m.models, m.folder)
+            m.error = match result {
+                .Done | .Cancelled => "",
+                .Offline => "The download failed. Check your connection and try again.",
+                .Damaged => "The download was damaged. Try again.",
+                .Unsaved => "Could not save the download. Check the free space on your disk.",
+            }
+            if result == .Done && taken is .Some(download) {
+                let next = download.at + 1
+                if next < download.files.len() {
+                    m.fetched_bytes = 0
+                    let file = SpeechFile { name: download.files[next].name.clone(), bytes: download.files[next].bytes, sha256: download.files[next].sha256.clone() }
+                    m.download = .Some(UiDownload { files: download.files.clone(), at: next, model: download.model })
+                    return .Fetch(file)
+                }
+                if m.setup is .Some(_) {
+                    return m.setup_use()
+                }
+            }
+            return .Configure
+        },
+        .DeleteModel(at) => {
+            let used = m.config().speech.model
+            if at < m.models.len() && m.models[at].file != used && m.models[at].file != m.settings.speech.model {
+                m.error = try {
+                    std.sys.Fs.remove(speech_path(m.folder, m.models[at].file))?
+                    ""
+                } catch {
+                    std.sys.IoError { .. } => "Could not delete the model.",
+                }
+                speech_scan(mut m.models, m.folder)
+                return .Configure
+            }
+        },
+        .Keep(keep) => {
+            m.menu = .None
+            m.settings.history = keep
+            m.history.prune(now_ms, keep)
+            ui_save_settings(mut m)
+            ui_save_history(mut m)
+            return .Configure
+        },
+        .ToggleRecordings => {
+            m.settings.recordings = !m.settings.recordings
+            ui_save_settings(mut m)
+            return .Configure
+        },
+        .Rehear(id) => {
+            for entry in m.history.entries {
+                if entry.id == id && !entry.clip.is_empty() && m.rehearing == 0 {
+                    m.rehearing = id
+                    return .Rehear(AsrAgain { id, clip: entry.clip.clone() })
+                }
+            }
+        },
+        .Reheard { id, text, language } => {
+            m.rehearing = 0
+            m.error = if text.is_empty() { "No speech was found in that recording." } else { "" }
+            for entry in mut m.history.entries {
+                if entry.id == id && !text.is_empty() {
+                    entry.text = text.clone()
+                    entry.language = language.clone()
+                }
+            }
+            if !text.is_empty() {
+                ui_save_history(mut m)
+            }
+        },
+        .Copy(id) => {
+            for entry in m.history.entries {
+                if entry.id == id {
+                    return .Copy(entry.text.clone())
+                }
+            }
+        },
+        .Delete(id) => {
+            m.history.delete(id)
+            ui_save_history(mut m)
+        },
+        .Clear => {
+            if m.clearing {
+                m.history.clear()
+                ui_save_history(mut m)
+            }
+            m.clearing = !m.clearing
+        },
+        .CancelClear => {},
+        .OpenSource => return .Open(UI_SOURCE),
+        .OpenFolder => return .Open(m.folder.clone()),
+        .CheckUpdate => {
+            if m.updating() {
+                return .None
+            }
+            m.release = .Some(.Checking)
+            // One under way unasked answers this too.
+            if !m.checking_quietly {
+                return .Update(.Check)
+            }
+            m.checking_quietly = false
+        },
+        .DownloadUpdate => {
+            if m.release is .Some(.Available(update)) {
+                let order: UpdateOrder = .Download(update.clone())
+                m.release_bytes = 0
+                m.release = .Some(.Downloading { bytes: update.bytes })
+                return .Update(move order)
+            }
+        },
+        .CancelUpdate => return .CancelUpdate,
+        .InstallUpdate => {
+            if m.release == .Some(.Ready) {
+                return .Install
+            }
+        },
+        .Release(state) => {
+            if m.checking_quietly {
+                m.checking_quietly = state is .Checking
+                if !(state is .Available(_)) || m.updating() {
+                    return .None
+                }
+            }
+            if state is .Available(update) {
+                m.offered = .Some(update.clone())
+            }
+            m.release = .Some(state.clone())
+            // A cancelled download can be started again.
+            if state == .Failed(.Cancelled) && m.offered is .Some(update) {
+                m.release = .Some(.Available(update.clone()))
+            }
+        },
+    }
+    .None
+}
+
+priv fn UiModel.edit_word(mut m: UiModel, at: u64, move heard: str, move written: str) needs { std.sys.Fs } {
+    let old = Correction { heard: m.words[at].heard.clone(), written: m.words[at].written.clone() }
+    if m.learned.has(old.heard, old.written) {
+        m.learned.edit(old, Correction { heard: heard.clone(), written: written.clone() })
+        ui_save_learned(mut m)
+    }
+    m.words[at] = UiWord { heard, written }
+    ui_save_words(mut m)
+}
+
+priv fn ui_save_settings(mut m: UiModel) needs { std.sys.Fs } {
+    try {
+        m.settings.save("${m.folder}/settings.json")?
+        m.error = ""
+    } catch {
+        std.sys.IoError { .. } => { m.error = "Could not save settings.json." },
+    }
+}
+
+priv fn ui_save_history(mut m: UiModel) needs { std.sys.Fs } {
+    try {
+        m.history.save("${m.folder}/history.json")?
+        m.error = ""
+    } catch {
+        std.sys.IoError { .. } => { m.error = "Could not save history.json." },
+    }
+    for clip in m.history.dropped {
+        clip_delete(m.folder, clip)
+    }
+    m.history.dropped.clear()
+}
+
+priv fn ui_save_learned(mut m: UiModel) needs { std.sys.Fs } {
+    try {
+        m.learned.save("${m.folder}/learned.json")?
+        m.error = ""
+    } catch {
+        std.sys.IoError { .. } => { m.error = "Could not save learned.json." },
+    }
+}
+
+priv fn ui_save_words(mut m: UiModel) needs { std.sys.Fs } {
+    let text = m.vocabulary_text()
+    text.push("\n")
+    try {
+        std.sys.Fs.make_dir_all(m.folder)?
+        let bytes = std.bytes.of_str(text)
+        std.sys.Fs.write_atomic("${m.folder}/vocabulary.txt", bytes.view_of())?
+        m.error = ""
+    } catch {
+        std.sys.IoError { .. } => { m.error = "Could not save vocabulary.txt." },
+    }
+}
+
+priv fn ui_pick_speech(mut m: UiModel, move speech: Speech) -> UiEffect {
+    m.error = ""
+    m.speech_next = .Some(speech)
+    .Configure
+}

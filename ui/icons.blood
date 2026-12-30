@@ -1,0 +1,270 @@
+namespace pippo
+
+// Tabler Icons' outline icons, named as there (see THIRD_PARTY_NOTICES.md). Their
+// paths are drawn as strokes, with the arcs as cubic curves.
+
+@derive(Copy, Eq)
+pub enum UiIcon {
+    AdjustmentsHorizontal
+    Keyboard
+    Microphone
+    Waveform
+    Book
+    Broadcast
+    History
+    InfoCircle
+    Download
+    PlayerPlay
+    Trash
+    Search
+    X
+    ChevronRight
+    Check
+    Copy
+    RotateClockwise
+}
+
+/// Every icon but a badge's is this big, a whole number of pixels at the usual display scales.
+pub const UI_ICON: f32 = 16.0
+
+priv struct UiPen { scale: f32, style: ui.canvas.StrokeStyle }
+
+/// Tabler's stroke, 2 in a box of 24.
+priv fn ui_pen(size: f32, ink: ui.Color) -> UiPen {
+    let scale = size / 24.0
+    UiPen { scale, style: ui.canvas.StrokeStyle { width: 2.0 * scale, ink, caps: ui.CAP_ROUND } }
+}
+
+priv fn ui_line(mut c: ui.canvas.Ctx, p: UiPen, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let s = p.scale
+    c.line(ui.canvas.Pt.new(x0 * s, y0 * s), ui.canvas.Pt.new(x1 * s, y1 * s), p.style)
+}
+
+priv fn ui_curve(mut c: ui.canvas.Ctx, p: UiPen, x0: f32, y0: f32, ax: f32, ay: f32, bx: f32, by: f32, x1: f32, y1: f32) {
+    let s = p.scale
+    c.cubic_bezier(ui.canvas.Pt.new(x0 * s, y0 * s), ui.canvas.Pt.new(ax * s, ay * s), ui.canvas.Pt.new(bx * s, by * s), ui.canvas.Pt.new(x1 * s, y1 * s), p.style)
+}
+
+priv fn ui_icon_adjustments_horizontal(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_curve(mut c, p, 12.0, 6.0, 12.0, 7.105, 12.895, 8.0, 14.0, 8.0)
+    ui_curve(mut c, p, 14.0, 8.0, 15.105, 8.0, 16.0, 7.105, 16.0, 6.0)
+    ui_curve(mut c, p, 16.0, 6.0, 16.0, 4.895, 15.105, 4.0, 14.0, 4.0)
+    ui_curve(mut c, p, 14.0, 4.0, 12.895, 4.0, 12.0, 4.895, 12.0, 6.0)
+    ui_line(mut c, p, 4.0, 6.0, 12.0, 6.0)
+    ui_line(mut c, p, 16.0, 6.0, 20.0, 6.0)
+    ui_curve(mut c, p, 6.0, 12.0, 6.0, 13.105, 6.895, 14.0, 8.0, 14.0)
+    ui_curve(mut c, p, 8.0, 14.0, 9.105, 14.0, 10.0, 13.105, 10.0, 12.0)
+    ui_curve(mut c, p, 10.0, 12.0, 10.0, 10.895, 9.105, 10.0, 8.0, 10.0)
+    ui_curve(mut c, p, 8.0, 10.0, 6.895, 10.0, 6.0, 10.895, 6.0, 12.0)
+    ui_line(mut c, p, 4.0, 12.0, 6.0, 12.0)
+    ui_line(mut c, p, 10.0, 12.0, 20.0, 12.0)
+    ui_curve(mut c, p, 15.0, 18.0, 15.0, 19.105, 15.895, 20.0, 17.0, 20.0)
+    ui_curve(mut c, p, 17.0, 20.0, 18.105, 20.0, 19.0, 19.105, 19.0, 18.0)
+    ui_curve(mut c, p, 19.0, 18.0, 19.0, 16.895, 18.105, 16.0, 17.0, 16.0)
+    ui_curve(mut c, p, 17.0, 16.0, 15.895, 16.0, 15.0, 16.895, 15.0, 18.0)
+    ui_line(mut c, p, 4.0, 18.0, 15.0, 18.0)
+    ui_line(mut c, p, 19.0, 18.0, 20.0, 18.0)
+}
+
+priv fn ui_icon_book(mut c: ui.canvas.Ctx, p: UiPen) {
+    for y in [6.0f32, 19.0] {
+        ui_curve(mut c, p, 3.0, y, 5.8, y - 1.6, 9.2, y - 1.6, 12.0, y)
+        ui_curve(mut c, p, 12.0, y, 14.8, y - 1.6, 18.2, y - 1.6, 21.0, y)
+    }
+    for x in [3.0f32, 12.0, 21.0] {
+        ui_line(mut c, p, x, 6.0, x, 19.0)
+    }
+}
+
+priv fn ui_icon_keyboard(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_curve(mut c, p, 2.0, 8.0, 2.0, 6.895, 2.895, 6.0, 4.0, 6.0)
+    ui_line(mut c, p, 4.0, 6.0, 20.0, 6.0)
+    ui_curve(mut c, p, 20.0, 6.0, 21.105, 6.0, 22.0, 6.895, 22.0, 8.0)
+    ui_line(mut c, p, 22.0, 8.0, 22.0, 16.0)
+    ui_curve(mut c, p, 22.0, 16.0, 22.0, 17.105, 21.105, 18.0, 20.0, 18.0)
+    ui_line(mut c, p, 20.0, 18.0, 4.0, 18.0)
+    ui_curve(mut c, p, 4.0, 18.0, 2.895, 18.0, 2.0, 17.105, 2.0, 16.0)
+    ui_line(mut c, p, 2.0, 16.0, 2.0, 8.0)
+    ui_line(mut c, p, 6.0, 10.0, 6.0, 10.01)
+    ui_line(mut c, p, 10.0, 10.0, 10.0, 10.01)
+    ui_line(mut c, p, 14.0, 10.0, 14.0, 10.01)
+    ui_line(mut c, p, 18.0, 10.0, 18.0, 10.01)
+    ui_line(mut c, p, 6.0, 14.0, 6.0, 14.01)
+    ui_line(mut c, p, 18.0, 14.0, 18.0, 14.01)
+    ui_line(mut c, p, 10.0, 14.0, 14.0, 14.01)
+}
+
+priv fn ui_icon_microphone(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_curve(mut c, p, 9.0, 5.0, 9.0, 3.343, 10.343, 2.0, 12.0, 2.0)
+    ui_curve(mut c, p, 12.0, 2.0, 13.657, 2.0, 15.0, 3.343, 15.0, 5.0)
+    ui_line(mut c, p, 15.0, 5.0, 15.0, 10.0)
+    ui_curve(mut c, p, 15.0, 10.0, 15.0, 11.657, 13.657, 13.0, 12.0, 13.0)
+    ui_curve(mut c, p, 12.0, 13.0, 10.343, 13.0, 9.0, 11.657, 9.0, 10.0)
+    ui_line(mut c, p, 9.0, 10.0, 9.0, 5.0)
+    ui_curve(mut c, p, 5.0, 10.0, 5.0, 13.866, 8.134, 17.0, 12.0, 17.0)
+    ui_curve(mut c, p, 12.0, 17.0, 15.866, 17.0, 19.0, 13.866, 19.0, 10.0)
+    ui_line(mut c, p, 8.0, 21.0, 16.0, 21.0)
+    ui_line(mut c, p, 12.0, 17.0, 12.0, 21.0)
+}
+
+priv fn ui_icon_waveform(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_line(mut c, p, 4.0, 10.5, 4.0, 13.5)
+    ui_line(mut c, p, 8.0, 7.0, 8.0, 17.0)
+    ui_line(mut c, p, 12.0, 8.0, 12.0, 16.0)
+    ui_line(mut c, p, 16.0, 4.0, 16.0, 20.0)
+    ui_line(mut c, p, 20.0, 10.0, 20.0, 14.0)
+}
+
+priv fn ui_icon_broadcast(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_curve(mut c, p, 18.364, 19.364, 21.879, 15.849, 21.879, 10.151, 18.364, 6.636)
+    ui_curve(mut c, p, 18.364, 6.636, 14.849, 3.121, 9.151, 3.121, 5.636, 6.636)
+    ui_curve(mut c, p, 5.636, 6.636, 2.121, 10.151, 2.121, 15.849, 5.636, 19.364)
+    ui_curve(mut c, p, 15.536, 16.536, 17.488, 14.583, 17.488, 11.418, 15.535, 9.465)
+    ui_curve(mut c, p, 15.535, 9.465, 13.583, 7.513, 10.417, 7.513, 8.465, 9.465)
+    ui_curve(mut c, p, 8.465, 9.465, 6.512, 11.418, 6.512, 14.583, 8.464, 16.536)
+    ui_curve(mut c, p, 11.0, 13.0, 11.0, 13.552, 11.448, 14.0, 12.0, 14.0)
+    ui_curve(mut c, p, 12.0, 14.0, 12.552, 14.0, 13.0, 13.552, 13.0, 13.0)
+    ui_curve(mut c, p, 13.0, 13.0, 13.0, 12.448, 12.552, 12.0, 12.0, 12.0)
+    ui_curve(mut c, p, 12.0, 12.0, 11.448, 12.0, 11.0, 12.448, 11.0, 13.0)
+}
+
+priv fn ui_icon_history(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_line(mut c, p, 12.0, 7.0, 12.0, 12.0)
+    ui_line(mut c, p, 12.0, 12.0, 15.0, 15.0)
+    ui_curve(mut c, p, 13.0, 20.94, 17.541, 20.432, 20.981, 16.601, 20.999, 12.031)
+    ui_curve(mut c, p, 20.999, 12.031, 21.018, 7.462, 17.608, 3.604, 13.071, 3.06)
+    ui_curve(mut c, p, 13.071, 3.06, 8.534, 2.516, 4.309, 5.458, 3.246, 9.903)
+    ui_curve(mut c, p, 3.246, 9.903, 2.184, 14.347, 4.62, 18.883, 8.913, 20.45)
+    ui_line(mut c, p, 4.0, 21.0, 9.0, 21.0)
+    ui_line(mut c, p, 9.0, 21.0, 9.0, 16.0)
+}
+
+priv fn ui_icon_info_circle(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_curve(mut c, p, 3.0, 12.0, 3.0, 16.971, 7.029, 21.0, 12.0, 21.0)
+    ui_curve(mut c, p, 12.0, 21.0, 16.971, 21.0, 21.0, 16.971, 21.0, 12.0)
+    ui_curve(mut c, p, 21.0, 12.0, 21.0, 7.029, 16.971, 3.0, 12.0, 3.0)
+    ui_curve(mut c, p, 12.0, 3.0, 7.029, 3.0, 3.0, 7.029, 3.0, 12.0)
+    ui_line(mut c, p, 12.0, 9.0, 12.01, 9.0)
+    ui_line(mut c, p, 11.0, 12.0, 12.0, 12.0)
+    ui_line(mut c, p, 12.0, 12.0, 12.0, 16.0)
+    ui_line(mut c, p, 12.0, 16.0, 13.0, 16.0)
+}
+
+priv fn ui_icon_download(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_line(mut c, p, 4.0, 17.0, 4.0, 19.0)
+    ui_curve(mut c, p, 4.0, 19.0, 4.0, 20.105, 4.895, 21.0, 6.0, 21.0)
+    ui_line(mut c, p, 6.0, 21.0, 18.0, 21.0)
+    ui_curve(mut c, p, 18.0, 21.0, 19.105, 21.0, 20.0, 20.105, 20.0, 19.0)
+    ui_line(mut c, p, 20.0, 19.0, 20.0, 17.0)
+    ui_line(mut c, p, 7.0, 11.0, 12.0, 16.0)
+    ui_line(mut c, p, 12.0, 16.0, 17.0, 11.0)
+    ui_line(mut c, p, 12.0, 4.0, 12.0, 16.0)
+}
+
+priv fn ui_icon_player_play(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_line(mut c, p, 7.0, 4.0, 7.0, 20.0)
+    ui_line(mut c, p, 7.0, 20.0, 20.0, 12.0)
+    ui_line(mut c, p, 20.0, 12.0, 7.0, 4.0)
+}
+
+priv fn ui_icon_trash(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_line(mut c, p, 4.0, 7.0, 20.0, 7.0)
+    ui_line(mut c, p, 10.0, 11.0, 10.0, 17.0)
+    ui_line(mut c, p, 14.0, 11.0, 14.0, 17.0)
+    ui_line(mut c, p, 5.0, 7.0, 6.0, 19.0)
+    ui_curve(mut c, p, 6.0, 19.0, 6.0, 20.105, 6.895, 21.0, 8.0, 21.0)
+    ui_line(mut c, p, 8.0, 21.0, 16.0, 21.0)
+    ui_curve(mut c, p, 16.0, 21.0, 17.105, 21.0, 18.0, 20.105, 18.0, 19.0)
+    ui_line(mut c, p, 18.0, 19.0, 19.0, 7.0)
+    ui_line(mut c, p, 9.0, 7.0, 9.0, 4.0)
+    ui_curve(mut c, p, 9.0, 4.0, 9.0, 3.448, 9.448, 3.0, 10.0, 3.0)
+    ui_line(mut c, p, 10.0, 3.0, 14.0, 3.0)
+    ui_curve(mut c, p, 14.0, 3.0, 14.552, 3.0, 15.0, 3.448, 15.0, 4.0)
+    ui_line(mut c, p, 15.0, 4.0, 15.0, 7.0)
+}
+
+priv fn ui_icon_search(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_curve(mut c, p, 3.0, 10.0, 3.0, 13.866, 6.134, 17.0, 10.0, 17.0)
+    ui_curve(mut c, p, 10.0, 17.0, 13.866, 17.0, 17.0, 13.866, 17.0, 10.0)
+    ui_curve(mut c, p, 17.0, 10.0, 17.0, 6.134, 13.866, 3.0, 10.0, 3.0)
+    ui_curve(mut c, p, 10.0, 3.0, 6.134, 3.0, 3.0, 6.134, 3.0, 10.0)
+    ui_line(mut c, p, 21.0, 21.0, 15.0, 15.0)
+}
+
+priv fn ui_icon_x(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_line(mut c, p, 18.0, 6.0, 6.0, 18.0)
+    ui_line(mut c, p, 6.0, 6.0, 18.0, 18.0)
+}
+
+priv fn ui_icon_chevron_right(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_line(mut c, p, 9.0, 6.0, 15.0, 12.0)
+    ui_line(mut c, p, 15.0, 12.0, 9.0, 18.0)
+}
+
+priv fn ui_icon_check(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_line(mut c, p, 5.0, 12.0, 10.0, 17.0)
+    ui_line(mut c, p, 10.0, 17.0, 20.0, 7.0)
+}
+
+priv fn ui_icon_copy(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_curve(mut c, p, 7.0, 9.667, 7.0, 8.194, 8.194, 7.0, 9.667, 7.0)
+    ui_line(mut c, p, 9.667, 7.0, 18.333, 7.0)
+    ui_curve(mut c, p, 18.333, 7.0, 19.806, 7.0, 21.0, 8.194, 21.0, 9.667)
+    ui_line(mut c, p, 21.0, 9.667, 21.0, 18.333)
+    ui_curve(mut c, p, 21.0, 18.333, 21.0, 19.806, 19.806, 21.0, 18.333, 21.0)
+    ui_line(mut c, p, 18.333, 21.0, 9.667, 21.0)
+    ui_curve(mut c, p, 9.667, 21.0, 8.194, 21.0, 7.0, 19.806, 7.0, 18.333)
+    ui_line(mut c, p, 7.0, 18.333, 7.0, 9.667)
+    ui_curve(mut c, p, 4.012, 16.737, 3.388, 16.381, 3.002, 15.719, 3.0, 15.0)
+    ui_line(mut c, p, 3.0, 15.0, 3.0, 5.0)
+    ui_curve(mut c, p, 3.0, 5.0, 3.0, 3.9, 3.9, 3.0, 5.0, 3.0)
+    ui_line(mut c, p, 5.0, 3.0, 15.0, 3.0)
+    ui_curve(mut c, p, 15.0, 3.0, 15.75, 3.0, 16.158, 3.385, 16.5, 4.0)
+}
+
+priv fn ui_icon_rotate_clockwise(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_curve(mut c, p, 4.05, 11.0, 4.573, 7.009, 7.981, 4.028, 12.006, 4.04)
+    ui_curve(mut c, p, 12.006, 4.04, 16.032, 4.052, 19.421, 7.053, 19.92, 11.047)
+    ui_curve(mut c, p, 19.92, 11.047, 20.42, 15.042, 17.873, 18.785, 13.975, 19.788)
+    ui_curve(mut c, p, 13.975, 19.788, 10.076, 20.79, 6.04, 18.74, 4.55, 15.0)
+    ui_line(mut c, p, 4.05, 20.0, 4.05, 15.0)
+    ui_line(mut c, p, 4.05, 15.0, 9.05, 15.0)
+}
+
+pub fn ui_icon(mut v: ui.View<UiMsg>, key: str, icon: UiIcon, ink: ui.Color) { ui_icon_in(mut v, key, icon, UI_ICON, ink) }
+
+/// An icon in a badge, smaller than the others.
+pub fn ui_icon_in(mut v: ui.View<UiMsg>, key: str, icon: UiIcon, size: f32, ink: ui.Color) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _t =>
+        let pen = ui_pen(size, ink)
+        match icon {
+            .AdjustmentsHorizontal => ui_icon_adjustments_horizontal(mut c, pen),
+            .Keyboard => ui_icon_keyboard(mut c, pen),
+            .Microphone => ui_icon_microphone(mut c, pen),
+            .Waveform => ui_icon_waveform(mut c, pen),
+            .Book => ui_icon_book(mut c, pen),
+            .Broadcast => ui_icon_broadcast(mut c, pen),
+            .History => ui_icon_history(mut c, pen),
+            .InfoCircle => ui_icon_info_circle(mut c, pen),
+            .Download => ui_icon_download(mut c, pen),
+            .PlayerPlay => ui_icon_player_play(mut c, pen),
+            .Trash => ui_icon_trash(mut c, pen),
+            .Search => ui_icon_search(mut c, pen),
+            .X => ui_icon_x(mut c, pen),
+            .ChevronRight => ui_icon_chevron_right(mut c, pen),
+            .Check => ui_icon_check(mut c, pen),
+            .Copy => ui_icon_copy(mut c, pen),
+            .RotateClockwise => ui_icon_rotate_clockwise(mut c, pen),
+        }
+    }
+}
+
+/// A select's chevron: Tabler's chevron-down at `turn` 0, its chevron-up at 1.
+pub fn ui_chevron(mut v: ui.View<UiMsg>, key: str, turn: f32, ink: ui.Color) {
+    v.canvas(key, ui.Size { w: UI_ICON, h: UI_ICON }) { mut c, _t =>
+        let pen = ui_pen(UI_ICON, ink)
+        let ends = 9.0 + 6.0 * turn
+        ui_line(mut c, pen, 6.0, ends, 12.0, 24.0 - ends)
+        ui_line(mut c, pen, 12.0, 24.0 - ends, 18.0, ends)
+    }
+}

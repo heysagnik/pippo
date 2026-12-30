@@ -1,0 +1,118 @@
+namespace pippo
+
+// Past dictations, newest last. Times are Unix milliseconds.
+
+pub const HISTORY_DAY_MS: u64 = 86400000
+
+@derive(std.Json)
+pub struct HistoryEntry {
+    pub id: u64
+    pub at_ms: u64
+    pub text: str
+    pub app: str
+    /// The language it was transcribed in, by tinyasr's code.
+    pub language: str = ""
+    /// The kept recording's file name.
+    pub clip: str = ""
+}
+
+@derive(std.Json)
+priv struct HistoryFile {
+    entries: Vec<HistoryEntry>
+}
+
+pub struct History {
+    pub entries: Vec<HistoryEntry>
+    priv next_id: u64
+    /// The file could not be read: the next save moves it aside.
+    priv bad_file: bool
+    /// Recordings whose entries are gone; the owner deletes the files.
+    pub dropped: Vec<str>
+}
+
+pub fn History.load(path: str, now_ms: u64, keep: Retention) -> History needs { std.sys.Fs } {
+    let history = History { entries: [], next_id: 1, bad_file: false, dropped: [] }
+    try {
+        if std.sys.Fs.exists(path)? {
+            let file = std.json.decode<HistoryFile>(std.sys.Fs.read_text(path)?)?
+            for entry in file.entries {
+                history.next_id = std.num.max(history.next_id, entry.id + 1)
+                history.entries.push(entry.clone())
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => { history.bad_file = true },
+        std.Malformed { .. } => { history.bad_file = true },
+        std.json.Bad { .. } => { history.bad_file = true },
+    }
+    history.prune(now_ms, keep)
+    history
+}
+
+pub fn History.save(mut h: History, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if h.bad_file {
+        if std.sys.Fs.exists(path)? {
+            store_back_up(path)?
+        }
+        h.bad_file = false
+    }
+    let file = HistoryFile { entries: [] }
+    for entry in h.entries {
+        file.entries.push(entry.clone())
+    }
+    store_write(path, std.json.encode(file))?
+}
+
+pub fn History.add(mut h: History, at_ms: u64, heard: Heard, app: str, keep: Retention) {
+    h.entries.push(HistoryEntry { id: h.next_id, at_ms, text: heard.text.clone(), app: app.clone(), language: heard.language.clone(), clip: heard.clip.clone() })
+    h.next_id += 1
+    h.prune(at_ms, keep)
+}
+
+/// Drops what `keep` no longer covers.
+pub fn History.prune(mut h: History, now_ms: u64, keep: Retention) {
+    let days: u64 = match keep {
+        .Off => {
+            h.clear()
+            return
+        },
+        .Day => 1,
+        .Week => 7,
+        .Month => 30,
+        .Forever => return,
+    }
+    let oldest = now_ms.saturating_sub(days * HISTORY_DAY_MS)
+    history_drop(mut h) { e => e.at_ms < oldest }
+}
+
+/// Ids of the entries whose text or app contains `query`, ignoring case,
+/// newest first. An empty query matches everything.
+pub fn History.search(h: History, query: str) -> Vec<u64> {
+    let needle = std.text.lower(query.trim())
+    let found: Vec<u64> = []
+    let i = h.entries.len()
+    while i > 0 {
+        i -= 1
+        if std.text.lower(h.entries[i].text).contains(needle) || std.text.lower(h.entries[i].app).contains(needle) {
+            found.push(h.entries[i].id)
+        }
+    }
+    found
+}
+
+pub fn History.delete(mut h: History, id: u64) {
+    history_drop(mut h) { e => e.id == id }
+}
+
+pub fn History.clear(mut h: History) {
+    history_drop(mut h) { _ => true }
+}
+
+priv fn history_drop(mut h: History, gone: HistoryEntry -> bool) {
+    for entry in h.entries {
+        if gone(entry) && !entry.clip.is_empty() {
+            h.dropped.push(entry.clip.clone())
+        }
+    }
+    h.entries.retain { e => !gone(e) }
+}

@@ -1,0 +1,150 @@
+namespace pippo
+
+test "dictation pastes and then restores the clipboard" {
+    let d = fake_desk()
+    let app = start(mut d)
+    key(mut d, HOTKEY_VK, true)
+    run(mut app, mut d, 10)
+    assert d.armed == HOTKEY_VK
+    assert d.mic
+    speak(mut d, 600)
+    run(mut app, mut d, 600)
+    key(mut d, HOTKEY_VK, false)
+    run(mut app, mut d, 300)
+    assert !d.mic
+    // 600 ms of speech padded to the 1.5 s minimum.
+    assert answer(mut d, "hello") == (APP_LEAD_MS + 1500) * APP_SAMPLES_PER_MS
+    run(mut app, mut d, 20)
+    assert d.pastes == ["hello"]
+    run(mut app, mut d, PASTE_RESTORE_MS)
+    assert d.clipboard == "user"
+}
+
+test "a second paste keeps the first snapshot and joins with a space" {
+    let d = fake_desk()
+    let app = start(mut d)
+    dictate(mut app, mut d)
+    dictate(mut app, mut d)
+    let _ = answer(mut d, "One.")
+    let _ = answer(mut d, "two")
+    run(mut app, mut d, 40)
+    assert d.pastes == ["One.", " Two"]
+    assert d.delivered == ["One.", "two"]
+    assert d.snapshots == 1
+    run(mut app, mut d, PASTE_RESTORE_MS)
+    assert d.clipboard == "user"
+}
+
+test "paste waits for modifiers and aborts if the clipboard changed" {
+    let d = fake_desk()
+    let app = start(mut d)
+    dictate(mut app, mut d)
+    d.modifiers_held = true
+    let _ = answer(mut d, "hello")
+    run(mut app, mut d, 100)
+    assert d.pastes.is_empty()
+    user_copies(mut d, "newer")
+    d.modifiers_held = false
+    run(mut app, mut d, 1000)
+    assert d.pastes.is_empty()
+    assert d.clipboard == "newer"
+    // It is in the history, and can still be pasted.
+    assert d.delivered == ["hello"]
+    key(mut d, 0xA2, true)
+    key(mut d, 0xA4, true)
+    key(mut d, 0x56, true)
+    run(mut app, mut d, 100)
+    assert d.pastes == ["hello"]
+}
+
+test "a blocked paste leaves the text on the clipboard" {
+    let d = fake_desk()
+    let app = start(mut d)
+    d.elevated = true
+    dictate(mut app, mut d)
+    let _ = answer(mut d, "kept")
+    run(mut app, mut d, 1000)
+    assert d.pastes.is_empty()
+    assert d.clipboard == "kept"
+    assert d.delivered == ["kept"]
+    d.elevated = false
+    d.send_ok = false
+    dictate(mut app, mut d)
+    let _ = answer(mut d, "also")
+    run(mut app, mut d, 1000)
+    assert d.clipboard == "also"
+}
+
+test "a failed transcription unblocks the next paste" {
+    let d = fake_desk()
+    let app = start(mut d)
+    dictate(mut app, mut d)
+    dictate(mut app, mut d)
+    d.done.push(AsrDone { job: 1, ok: false, heard: Heard { text: "" } })
+    d.done.push(AsrDone { job: 2, ok: true, heard: Heard { text: "second" } })
+    run(mut app, mut d, 40)
+    assert d.pastes == ["second"]
+}
+
+test "a full recognizer queue fails the job" {
+    let d = fake_desk()
+    d.queue_cap = 1
+    let app = start(mut d)
+    dictate(mut app, mut d)
+    dictate(mut app, mut d)
+    // The refused job is already failed; only the order holds it back.
+    let _ = answer(mut d, "first")
+    run(mut app, mut d, 40)
+    assert app.dictation.queue.len() == 0
+    assert d.pastes == ["first"]
+}
+
+test "shutdown restores a pending clipboard" {
+    let d = fake_desk()
+    let app = start(mut d)
+    dictate(mut app, mut d)
+    let _ = answer(mut d, "hi")
+    run(mut app, mut d, 20)
+    app.shutdown { c => fake_io(mut d, c) }
+    assert d.clipboard == "user"
+}
+
+test "a lost mic copies what it heard" {
+    let d = fake_desk()
+    let app = start(mut d)
+    key(mut d, HOTKEY_VK, true)
+    run(mut app, mut d, 10)
+    speak(mut d, 600)
+    run(mut app, mut d, 600)
+    d.mic_fails = true
+    run(mut app, mut d, 20)
+    let _ = answer(mut d, "salvaged")
+    run(mut app, mut d, 1000)
+    assert d.pastes.is_empty()
+    assert d.clipboard == "salvaged"
+}
+
+test "paste last pastes the newest dictation again, once in the history" {
+    let d = fake_desk()
+    let app = App.new({ c => fake_io(mut d, c) }, Settings {}, "from before")
+    key(mut d, 0xA2, true)
+    key(mut d, 0xA4, true)
+    key(mut d, 0x56, true)
+    key(mut d, 0x56, false)
+    key(mut d, 0xA4, false)
+    key(mut d, 0xA2, false)
+    run(mut app, mut d, 1000)
+    assert d.pastes == ["from before"]
+    assert d.delivered.is_empty()
+    assert d.clipboard == "user"
+    dictate(mut app, mut d)
+    let _ = answer(mut d, "newest")
+    run(mut app, mut d, 1000)
+    key(mut d, 0xA2, true)
+    key(mut d, 0xA4, true)
+    key(mut d, 0x56, true)
+    run(mut app, mut d, 1000)
+    // Each follows the last with nothing typed between, so it is spaced from it.
+    assert d.pastes == ["from before", " newest", " newest"]
+    assert d.delivered == ["newest"]
+}

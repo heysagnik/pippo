@@ -1,0 +1,157 @@
+namespace pippo
+
+// Greek to Latin letters, Greeklish as typed in chat: by sound for digraphs,
+// no accents.
+
+/// A Greek letter without its marks, or any other character as it is.
+@derive(Copy)
+priv struct GreekUnit {
+    /// Lowercase and unaccented for Greek; the character itself otherwise.
+    letter: u32 = 0
+    /// Where it starts in the source.
+    from: u64 = 0
+    greek: bool = false
+    accent: bool = false
+    diaeresis: bool = false
+}
+
+/// `text` with its Greek letters in Latin script.
+pub fn greek_text(text: str) -> str {
+    let codes = rom_codes(text)
+    let units = greek_units(codes)
+    let out = ""
+    let at: u64 = 0
+    while at < units.len() {
+        let unit = units[at]
+        if !unit.greek {
+            // ";" is the Greek question mark, but only after Greek.
+            let asks = unit.letter == 0x037E || (unit.letter == 0x3B && at > 0 && units[at - 1].greek)
+            if asks {
+                out.push("?")
+            } else if unit.letter == 0x0387 {
+                out.push(";")
+            } else {
+                std.text.push_char(mut out, std.text.Char(unit.letter))
+            }
+            at += 1
+            continue
+        }
+        let pair = greek_pair(units, at)
+        let taken: u64 = if pair.is_empty() { 1 } else { 2 }
+        let latin = if pair.is_empty() { greek_letter(unit.letter) } else { pair }
+        let to = if at + taken < units.len() { units[at + taken].from } else { codes.len() }
+        rom_put(mut out, latin, codes, unit.from, to)
+        at += taken
+    }
+    out
+}
+
+/// Splits `codes` into letters, taking accents off both precomposed and
+/// combining forms. Polytonic letters are left as they are.
+priv fn greek_units(codes: Vec<u32>) -> Vec<GreekUnit> {
+    let out: Vec<GreekUnit> = []
+    for from in 0..codes.len() {
+        let c = codes[from]
+        if (c == 0x0301 || c == 0x0308) && !out.is_empty() && out[out.len() - 1].greek {
+            let last = out.len() - 1
+            if c == 0x0301 {
+                out[last].accent = true
+            } else {
+                out[last].diaeresis = true
+            }
+            continue
+        }
+        let lower: u32 = match c {
+            0x0386 => 0x03AC,
+            0x0388 => 0x03AD,
+            0x0389 => 0x03AE,
+            0x038A => 0x03AF,
+            0x038C => 0x03CC,
+            0x038E => 0x03CD,
+            0x038F => 0x03CE,
+            _ => if c >= 0x0391 && c <= 0x03AB { c + 32 } else { c },
+        }
+        let accent = (lower >= 0x03AC && lower <= 0x03B0) || (lower >= 0x03CC && lower <= 0x03CE) || lower == 0x0390
+        let diaeresis = lower == 0x0390 || lower == 0x03B0 || lower == 0x03CA || lower == 0x03CB
+        let base: u32 = match lower {
+            0x03AC => 0x03B1,
+            0x03AD => 0x03B5,
+            0x03AE => 0x03B7,
+            0x0390 | 0x03AF | 0x03CA => 0x03B9,
+            0x03CC => 0x03BF,
+            0x03B0 | 0x03CB | 0x03CD => 0x03C5,
+            0x03CE => 0x03C9,
+            _ => lower,
+        }
+        let greek = base >= 0x03B1 && base <= 0x03C9
+        out.push(GreekUnit { letter: if greek { base } else { c }, from, greek, accent, diaeresis })
+    }
+    out
+}
+
+/// The spelling of the two letters at `at` when they make one sound, or "".
+priv fn greek_pair(units: Vec<GreekUnit>, at: u64) -> str {
+    if at + 1 >= units.len() {
+        return ""
+    }
+    let a = units[at]
+    let b = units[at + 1]
+    // An accent on the first vowel, or a diaeresis on the second, keeps them apart.
+    if !b.greek || a.accent || b.diaeresis {
+        return ""
+    }
+    let initial = at == 0 || !units[at - 1].greek
+    match (a.letter, b.letter) {
+        (0x03BF, 0x03C5) => "ou",
+        (0x03B1, 0x03B9) => "ai",
+        (0x03B5, 0x03B9) => "ei",
+        (0x03BF, 0x03B9) => "oi",
+        (0x03C5, 0x03B9) => "yi",
+        (0x03B1, 0x03C5) => if greek_voiceless(units, at + 2) { "af" } else { "av" },
+        (0x03B5, 0x03C5) => if greek_voiceless(units, at + 2) { "ef" } else { "ev" },
+        (0x03BC, 0x03C0) => if initial { "b" } else { "mp" },
+        (0x03BD, 0x03C4) => if initial { "d" } else { "nt" },
+        (0x03B3, 0x03BA) => if initial { "g" } else { "gk" },
+        (0x03B3, 0x03B3) => "ng",
+        (0x03B3, 0x03C7) => "nx",
+        _ => "",
+    }
+}
+
+/// Whether αυ and ευ before `at` are said with an f.
+priv fn greek_voiceless(units: Vec<GreekUnit>, at: u64) -> bool {
+    if at >= units.len() || !units[at].greek {
+        return true
+    }
+    let c = units[at].letter
+    // θ κ ξ π σ ς τ φ χ ψ
+    c == 0x03B8 || c == 0x03BA || c == 0x03BE || c == 0x03C0 || c == 0x03C2 || c == 0x03C3 || c == 0x03C4 || c == 0x03C6 || c == 0x03C7 || c == 0x03C8
+}
+
+priv fn greek_letter(c: u32) -> str {
+    match c {
+        0x03B1 => "a",
+        0x03B2 => "v",
+        0x03B3 => "g",
+        0x03B4 => "d",
+        0x03B5 => "e",
+        0x03B6 => "z",
+        0x03B7 | 0x03B9 => "i",
+        0x03B8 => "th",
+        0x03BA => "k",
+        0x03BB => "l",
+        0x03BC => "m",
+        0x03BD => "n",
+        0x03BE => "ks",
+        0x03BF | 0x03C9 => "o",
+        0x03C0 => "p",
+        0x03C1 => "r",
+        0x03C2 | 0x03C3 => "s",
+        0x03C4 => "t",
+        0x03C5 => "y",
+        0x03C6 => "f",
+        0x03C7 => "x",
+        0x03C8 => "ps",
+        _ => "",
+    }
+}

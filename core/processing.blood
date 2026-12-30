@@ -1,0 +1,462 @@
+namespace pippo
+
+// The output steps that need no model, run in order: drop fillers and repeats,
+// write other scripts in Latin letters, replace words, lowercase, drop the final
+// period.
+
+/// The user's choices for the output steps.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Processing {
+    pub cleanup: bool = true
+    pub lowercase: bool = false
+    pub no_final_period: bool = false
+    /// Write Hindi, or Marathi, in English letters.
+    pub hindi_letters: bool = true
+    pub marathi_letters: bool = false
+    pub bengali_letters: bool = true
+    /// The other languages to write in English letters, a `letters_bit` each.
+    pub letters: u32 = 0
+}
+
+/// Languages written in their own script unless asked otherwise. A setting keeps
+/// one bit for each place in this list, so only add at its end.
+priv const LETTERS: str = "ta te kn ml pa gu or as si el ru sr"
+
+/// The bit of the language with `code`; 0 when it has no switch of its own.
+pub fn letters_bit(code: str) -> u32 {
+    let bit: u32 = 1
+    for known in LETTERS.split(" ") {
+        if known == code {
+            return bit
+        }
+        bit *= 2
+    }
+    0
+}
+
+priv fn letters_write(code: str, text: str) -> str {
+    match code {
+        "ta" => tamil_text(text),
+        "te" => telugu_text(text),
+        "kn" => kannada_text(text),
+        "ml" => malayalam_text(text),
+        "pa" => punjabi_text(text),
+        "gu" => gujarati_text(text),
+        "or" => odia_text(text),
+        "as" => assamese_text(text),
+        "si" => sinhala_text(text),
+        "el" => greek_text(text),
+        "ru" => russian_text(text),
+        "sr" => serbian_text(text),
+        _ => text.clone(),
+    }
+}
+
+priv struct Rule {
+    heard: Vec<std.text.Char>
+    written: str
+}
+
+/// The word replacements read from a vocabulary file.
+pub struct Vocabulary {
+    priv rules: Vec<Rule>
+}
+
+/// One entry per line: `heard => written` replaces (nothing after the arrow
+/// deletes), any other line is a term. A term is restored to its spelling
+/// only when it has a capital past its first letter, a dot or a slash, so
+/// that words such as "react" and "mid" are left as heard.
+pub fn Vocabulary.parse(file: str) -> Vocabulary {
+    let replacements: Vec<Rule> = []
+    let terms: Vec<Rule> = []
+    for line in file.lines() {
+        let entry = line.trim()
+        try {
+            let at = entry.find("=>")?
+            let heard = entry[0..at].trim()
+            if !heard.is_empty() {
+                replacements.push(Rule { heard: proc_chars(heard), written: entry[at + 2..].trim() })
+            }
+        } catch {
+            std.NotFound => {
+                if !entry.is_empty() && proc_has_own_spelling(entry) {
+                    terms.push(Rule { heard: proc_chars(entry), written: entry.clone() })
+                }
+            },
+        }
+    }
+    // Replacements come first, so they win over a term of the same length.
+    for term in move terms {
+        replacements.push(term)
+    }
+    Vocabulary { rules: replacements }
+}
+
+/// The steps that make sense for text in `language`. Cleanup knows English only:
+/// "um" and "er" are ordinary words elsewhere.
+/// The letters settings then say whether this text is to be written in them.
+pub fn Processing.suited(p: Processing, language: str) -> Processing {
+    let base = speech_base(language)
+    let letters = (base == "hi" && p.hindi_letters) || (base == "mr" && p.marathi_letters)
+    Processing { cleanup: p.cleanup && language == "en", hindi_letters: letters, bengali_letters: base == "bn" && p.bengali_letters, letters: p.letters & letters_bit(language), ..p }
+}
+
+pub fn Processing.apply(p: Processing, vocabulary: Vocabulary, text: str) -> str {
+    let chars = proc_chars(text)
+    if p.cleanup {
+        chars = proc_drop_repeats(proc_drop_fillers(chars))
+    }
+    if p.hindi_letters || p.bengali_letters || p.letters != 0 {
+        let joined = ""
+        for c in chars {
+            std.text.push_char(mut joined, c)
+        }
+        if p.hindi_letters {
+            joined = roman_text(joined)
+        }
+        if p.bengali_letters {
+            joined = bangla_text(joined)
+        }
+        for code in LETTERS.split(" ") {
+            if p.letters & letters_bit(code) != 0 {
+                joined = letters_write(code, joined)
+            }
+        }
+        chars = proc_chars(joined)
+    }
+    chars = proc_replace(chars, vocabulary.rules)
+    if p.lowercase {
+        for c in mut chars {
+            c = std.text.lower_char(c)
+        }
+    }
+    if p.no_final_period {
+        proc_drop_final_period(mut chars)
+    }
+    let out = ""
+    for c in chars {
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+priv fn proc_chars(text: str) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = []
+    for c in text.chars() {
+        out.push(c)
+    }
+    out
+}
+
+priv fn proc_has_own_spelling(term: str) -> bool {
+    let first = true
+    for c in term.chars() {
+        if c == '.' || c == '/' || (!first && std.text.lower_char(c) != c) {
+            return true
+        }
+        first = false
+    }
+    false
+}
+
+priv fn proc_is_word(c: std.text.Char) -> bool {
+    std.text.is_alphabetic(c) || (c >= '0' && c <= '9') || c == '_' || proc_is_mark(c)
+}
+
+/// Signs inside words that do not count as letters: accents, Arabic vowels,
+/// Indic signs and joiners.
+priv fn proc_is_mark(c: std.text.Char) -> bool {
+    (c >= 0x0300 && c <= 0x036F) || (c >= 0x064B && c <= 0x065F) || (c >= 0x0900 && c <= 0x0DFF && c != 0x0964 && c != 0x0965) || c == 0x200C || c == 0x200D
+}
+
+/// Word characters plus what holds "uh-huh" and "it's" together.
+priv fn proc_joins(c: std.text.Char) -> bool {
+    proc_is_word(c) || c == '-' || c == '\'' || c == 0x2019
+}
+
+priv fn proc_is_space(c: std.text.Char) -> bool {
+    c != '\n' && std.text.is_whitespace(c)
+}
+
+priv fn proc_is_upper(c: std.text.Char) -> bool {
+    std.text.lower_char(c) != c
+}
+
+/// Whether text following `out` starts a sentence.
+priv fn proc_sentence_start(out: Vec<std.text.Char>) -> bool {
+    let at = out.len()
+    while at > 0 && proc_is_space(out[at - 1]) {
+        at -= 1
+    }
+    at == 0 || out[at - 1] == '.' || out[at - 1] == '!' || out[at - 1] == '?' || out[at - 1] == '\n'
+}
+
+priv fn proc_word_end(chars: Vec<std.text.Char>, start: u64) -> u64 {
+    let end = start
+    while end < chars.len() && proc_joins(chars[end]) {
+        end += 1
+    }
+    end
+}
+
+/// Whether `chars[from..to]` is `word`, ignoring case.
+priv fn proc_same(chars: Vec<std.text.Char>, from: u64, to: u64, word: Vec<std.text.Char>) -> bool {
+    if to > chars.len() || to - from != word.len() {
+        return false
+    }
+    for i in 0u64..word.len() {
+        if std.text.lower_char(chars[from + i]) != std.text.lower_char(word[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// Lowercase, or with only the first letter capitalised ("ER" is not a filler).
+priv fn proc_plain_case(chars: Vec<std.text.Char>, from: u64, to: u64) -> bool {
+    for i in from + 1..to {
+        if proc_is_upper(chars[i]) {
+            return false
+        }
+    }
+    true
+}
+
+const PROC_FILLERS: str = " um umm uh uhh erm er ah "
+
+/// `chars[from..to]` lowercased between spaces, to look up in a word list.
+priv fn proc_spaced(chars: Vec<std.text.Char>, from: u64, to: u64) -> str {
+    let out = " "
+    for i in from..to {
+        std.text.push_char(mut out, std.text.lower_char(chars[i]))
+    }
+    out.push(" ")
+    out
+}
+
+priv struct Cut {
+    from: u64
+    to: u64
+    written: str
+}
+
+priv fn proc_drop_fillers(chars: Vec<std.text.Char>) -> Vec<std.text.Char> {
+    let cuts: Vec<Cut> = []
+    let at: u64 = 0
+    while at < chars.len() {
+        let end = proc_word_end(chars, at)
+        if end == at {
+            at += 1
+            continue
+        }
+        if proc_plain_case(chars, at, end) && PROC_FILLERS.contains(proc_spaced(chars, at, end)) {
+            cuts.push(Cut { from: at, to: end, written: "" })
+        }
+        at = end
+    }
+    proc_splice(chars, cuts)
+}
+
+/// Whole-phrase matches of every rule at once: the longest wins, then the
+/// leftmost, then the earlier rule. Output is never matched again.
+priv fn proc_replace(chars: Vec<std.text.Char>, rules: Vec<Rule>) -> Vec<std.text.Char> {
+    let cuts: Vec<Cut> = []
+    let taken = Vec.filled<bool>(chars.len(), false)
+    let longest: u64 = 0
+    for rule in rules {
+        longest = std.num.max(longest, rule.heard.len())
+    }
+    let size = longest
+    while size > 0 {
+        let from: u64 = 0
+        while from + size <= chars.len() {
+            let to = from + size
+            let whole = (from == 0 || !proc_is_word(chars[from - 1])) && (to == chars.len() || !proc_is_word(chars[to]))
+            if whole && !taken[from] && !taken[to - 1] {
+                for rule in rules {
+                    if proc_same(chars, from, to, rule.heard) {
+                        for i in from..to {
+                            taken[i] = true
+                        }
+                        cuts.push(Cut { from, to, written: rule.written.clone() })
+                        break
+                    }
+                }
+            }
+            from += 1
+        }
+        size -= 1
+    }
+    cuts.sort_by({ a, b => a.from.cmp(b.from) })
+    proc_splice(chars, cuts)
+}
+
+priv fn proc_trim_end(mut out: Vec<std.text.Char>, commas: bool) {
+    while !out.is_empty() {
+        let last = out[out.len() - 1]
+        if !(proc_is_space(last) || (commas && last == ',')) {
+            break
+        }
+        out.truncate(out.len() - 1)
+    }
+}
+
+/// Where the text goes on after a deletion, past its own comma or ellipsis.
+priv fn proc_after_deleted(chars: Vec<std.text.Char>, end: u64) -> u64 {
+    let at = end
+    while at < chars.len() && proc_is_space(chars[at]) {
+        at += 1
+    }
+    if at < chars.len() && (chars[at] == ',' || chars[at] == 0x2026) {
+        at += 1
+    } else if at + 3 <= chars.len() && chars[at] == '.' && chars[at + 1] == '.' && chars[at + 2] == '.' {
+        at += 3
+    }
+    while at < chars.len() && proc_is_space(chars[at]) {
+        at += 1
+    }
+    at
+}
+
+priv fn proc_closes(c: std.text.Char) -> bool {
+    c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?' || c == ')' || c == ']' || c == '}' || c == 0x201D || c == 0x2019 || c == 0x2026
+}
+
+/// Applies the cuts. A deletion also closes up the spaces and punctuation
+/// around it and hands a sentence's capital to the next word.
+priv fn proc_splice(chars: Vec<std.text.Char>, cuts: Vec<Cut>) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = []
+    let at: u64 = 0
+    let next: u64 = 0
+    let deleted = false
+    let capitalize = false
+    while at < chars.len() {
+        if next < cuts.len() && cuts[next].from == at {
+            if cuts[next].written.is_empty() {
+                proc_trim_end(mut out, false)
+                if !deleted {
+                    capitalize = proc_is_upper(chars[at]) && proc_sentence_start(out)
+                }
+                at = proc_after_deleted(chars, cuts[next].to)
+                deleted = true
+            } else {
+                if deleted && !out.is_empty() && out[out.len() - 1] != '\n' {
+                    out.push(std.text.Char(' '))
+                }
+                for c in cuts[next].written.chars() {
+                    out.push(c)
+                }
+                at = cuts[next].to
+                deleted = false
+            }
+            next += 1
+            continue
+        }
+        let c = chars[at]
+        at += 1
+        if deleted {
+            if proc_is_space(c) {
+                continue
+            }
+            if (c == '.' || c == '!' || c == '?' || c == ',') && proc_sentence_start(out) {
+                continue
+            }
+            deleted = false
+            if proc_closes(c) {
+                proc_trim_end(mut out, true)
+            } else if c != '\n' {
+                if !out.is_empty() && out[out.len() - 1] != '\n' && out[out.len() - 1] != '(' {
+                    out.push(std.text.Char(' '))
+                }
+                if capitalize {
+                    out.push(std.text.upper_char(c))
+                    capitalize = false
+                    continue
+                }
+            }
+            capitalize = false
+        }
+        out.push(c)
+    }
+    if deleted {
+        proc_trim_end(mut out, true)
+    }
+    out
+}
+
+/// Hex's English function words whose repeat is a stutter; "that that" and
+/// "had had" are real English and stay.
+const PROC_STUTTERS: str = " the a an and but or of to with we they he she you "
+
+/// Where a repeat after a word ending at `end` starts: past spaces, or past
+/// an ellipsis and a space. `pause` tells which.
+@derive(Copy)
+priv struct Gap {
+    to: u64
+    pause: bool
+}
+
+priv fn proc_gap(chars: Vec<std.text.Char>, end: u64) -> Gap {
+    let at = end
+    let pause = false
+    if at < chars.len() && chars[at] == 0x2026 {
+        at += 1
+        pause = true
+    } else if at + 3 <= chars.len() && chars[at] == '.' && chars[at + 1] == '.' && chars[at + 2] == '.' {
+        at += 3
+        pause = true
+    }
+    let spaces = at
+    while at < chars.len() && proc_is_space(chars[at]) {
+        at += 1
+    }
+    if at == spaces {
+        return Gap { to: end, pause }
+    }
+    Gap { to: at, pause }
+}
+
+priv fn proc_drop_repeats(chars: Vec<std.text.Char>) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = []
+    let at: u64 = 0
+    while at < chars.len() {
+        let end = proc_word_end(chars, at)
+        if end == at {
+            out.push(chars[at])
+            at += 1
+            continue
+        }
+        let word = chars.slice(at, end)
+        let counts = PROC_STUTTERS.contains(proc_spaced(chars, at, end)) && proc_plain_case(chars, at, end) && (!proc_is_upper(word[0]) || proc_sentence_start(out))
+        for c in word {
+            out.push(c)
+        }
+        at = end
+        while counts {
+            let gap = proc_gap(chars, at)
+            let again = proc_word_end(chars, gap.to)
+            // A capital marks a name ("La La Land"), except after a pause.
+            if gap.to == at || !proc_same(chars, gap.to, again, word) || !proc_plain_case(chars, gap.to, again) || (!gap.pause && proc_is_upper(chars[gap.to])) {
+                break
+            }
+            at = again
+        }
+    }
+    out
+}
+
+/// A full stop: Latin, Devanagari, Urdu or Chinese.
+priv fn proc_is_period(c: std.text.Char) -> bool {
+    c == '.' || c == 0x0964 || c == 0x06D4 || c == 0x3002
+}
+
+/// Keeps "?", "!" and an ellipsis.
+priv fn proc_drop_final_period(mut chars: Vec<std.text.Char>) {
+    let end = chars.len()
+    while end > 0 && std.text.is_whitespace(chars[end - 1]) {
+        end -= 1
+    }
+    if end > 0 && proc_is_period(chars[end - 1]) && (end == 1 || chars[end - 2] != '.') {
+        chars.truncate(end - 1)
+    }
+}

@@ -1,0 +1,166 @@
+namespace pippo
+
+// The transcription thread, and the models it keeps loaded.
+
+/// The user's choices that shape a transcript. The newest one sent applies.
+pub struct AsrConfig {
+    pub vocabulary: str
+    pub processing: Processing
+    pub speech: Speech
+    /// What to pick from by listening; empty when the user chose `speech`.
+    pub choices: Vec<Speech>
+    /// Save each clip that has speech in it.
+    pub keep_clips: bool
+}
+
+/// A kept clip to transcribe again, for the history entry `id`.
+pub struct AsrAgain {
+    pub id: u64
+    pub clip: str
+}
+
+/// How long a new choice of model may wait while no job comes.
+priv const ASR_IDLE_NS: u64 = 100000000
+
+/// Idle turns, about half a minute, before the models are let go. Holding the key
+/// brings them back while the user is still speaking.
+priv const ASR_REST_TURNS: u64 = 300
+
+/// The transcription thread's state. One recognizer is loaded at a time: each takes
+/// about 50 MB, and 0.15 s to load.
+priv struct AsrBench {
+    folder: str
+    model: Option<AsrModel> = .None
+    /// The file `model` is from.
+    file: str = ""
+    lid: Option<LidModel> = .None
+    current: Speech
+    choices: Vec<Speech>
+    keep_clips: bool = false
+    terms: str = ""
+    vocabulary: Vocabulary
+    processing: Processing = Processing {}
+}
+
+/// The recognizer in `file`, in place of the one loaded.
+priv fn AsrBench.get(mut b: AsrBench, file: str) -> Option<AsrModel> needs { Tinyasr } {
+    if b.model is .None || b.file != file {
+        b.drop_model()
+        b.model = asr_load(b.folder, file)
+        b.file = file.clone()
+    }
+    b.model
+}
+
+priv fn AsrBench.drop_model(mut b: AsrBench) needs { Tinyasr } {
+    if b.model is .Some(model) {
+        Tinyasr.free(model)
+    }
+    b.model = .None
+}
+
+/// Takes the user's new choices; false when the model asked for does not load,
+/// which leaves the old one in use.
+priv fn AsrBench.configure(mut b: AsrBench, config: AsrConfig) -> bool needs { Tinyasr } {
+    b.terms = asr_terms(config.vocabulary)
+    b.vocabulary = Vocabulary.parse(config.vocabulary)
+    b.processing = config.processing
+    b.keep_clips = config.keep_clips
+    b.choices = config.choices.clone()
+    if b.get(config.speech.model) is .None {
+        return false
+    }
+    b.current = config.speech.clone()
+    true
+}
+
+/// Loads what the next clip most likely needs.
+priv fn AsrBench.warm(mut b: AsrBench) needs { Tinyasr, Tinylid, std.sys.Fs } {
+    let _ = b.get(b.current.model)
+    if !b.choices.is_empty() && b.lid is .None {
+        b.lid = lid_load(b.folder)
+    }
+}
+
+/// Lets go of every model.
+priv fn AsrBench.rest(mut b: AsrBench) needs { Tinyasr, Tinylid } {
+    b.drop_model()
+    if b.lid is .Some(lid) {
+        Tinylid.free(lid)
+    }
+    b.lid = .None
+}
+
+/// Transcribes a clip in the language it is in, or the one the user chose.
+priv fn AsrBench.answer(mut b: AsrBench, job: AsrJob) -> AsrDone needs { Tinyasr, Tinylid, std.sys.Fs } {
+    let speech = b.current.clone()
+    if !b.choices.is_empty() && b.lid is .None {
+        b.lid = lid_load(b.folder)
+    }
+    if !b.choices.is_empty() && b.lid is .Some(lid) {
+        speech = lid_pick(lid, b.choices, job.audio, b.current)
+    }
+    let found = b.get(speech.model)
+    if found is .None {
+        speech = b.current.clone()
+        found = b.get(speech.model)
+    }
+    let .Some(model) = found else { return AsrDone { job: job.job, ok: false, heard: Heard { text: "" } } }
+    let done = asr_transcribe(model, speech.language, b.terms, job)
+    done.heard.text = b.processing.suited(speech.language).apply(b.vocabulary, done.heard.text)
+    if !b.choices.is_empty() && !done.heard.text.trim().is_empty() {
+        // An unclear clip is most likely in the language of the one before it.
+        b.current = speech
+    }
+    done
+}
+
+/// The transcription thread. It loads what the newest configuration asks for,
+/// starting from `speech`, and answers
+/// jobs in order until `jobs` closes. Every change of configuration is answered
+/// too. `wake` says a recording has begun.
+pub fn asr_worker(folder: str, speech: Speech, configs: std.sync.Channel<AsrConfig>, jobs: std.sync.Channel<AsrJob>, done: std.sync.Channel<AsrDone>, again: std.sync.Channel<AsrAgain>, events: std.sync.Channel<UiMsg>, wake: std.sync.Channel<bool>) needs { NativeHost, Tinyasr, Tinylid, std.sys.Fs, std.sys.Clock } {
+    let bench = AsrBench {
+        folder: folder.clone(), current: speech.clone(), choices: [], vocabulary: Vocabulary.parse(""),
+    }
+    let quiet: u64 = 0
+    loop {
+        let next = jobs.recv_timeout(ASR_IDLE_NS)
+        if next is .Err(.Closed) {
+            break
+        }
+        loop {
+            let waiting = configs.try_recv()
+            let .Ok(config) = move waiting else { break }
+            let ready = bench.configure(config)
+            quiet = 0
+            let _ = events.try_send(if ready { .SpeechReady(config.speech.clone()) } else { .SpeechFailed(config.speech.clone()) })
+        }
+        if wake.try_recv() is .Ok(_) {
+            quiet = 0
+            bench.warm()
+        }
+        if next is .Err(_) {
+            quiet += 1
+            if quiet == ASR_REST_TURNS {
+                bench.rest()
+                NativeHost.trim()
+            }
+            let waiting = again.try_recv()
+            if move waiting is .Ok(order) {
+                quiet = 0
+                let result = bench.answer(AsrJob { job: 0, audio: clip_load(folder, order.clip) })
+                let _ = events.try_send(.Reheard { id: order.id, text: result.heard.text.trim().clone(), language: result.heard.language.clone() })
+            }
+        }
+        let .Ok(job) = move next else { continue }
+        quiet = 0
+        let result = bench.answer(job)
+        if bench.keep_clips && !result.heard.text.trim().is_empty() {
+            result.heard.clip = clip_save(folder, job.audio.view_of())
+        }
+        // `done` is unbounded and outlives this thread, so the send cannot fail.
+        let _ = done.try_send(move result)
+    }
+    bench.rest()
+}

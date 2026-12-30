@@ -1,0 +1,23 @@
+namespace pippo
+
+priv fn serbian_check(pairs: Vec<(str, str)>) -> Vec<str> {
+    let wrong: Vec<str> = []
+    for pair in pairs {
+        let (from, want) = pair
+        let got = serbian_text(from)
+        if got != want {
+            wrong.push("$from: $got, not $want")
+        }
+    }
+    wrong
+}
+
+test "Serbian official Latin letters" {
+    let wrong = serbian_check([("љубав његов џеп", "ljubav njegov džep"), ("ђак ћуп чај жаба шума", "đak ćup čaj žaba šuma"), ("Здраво, како си?", "Zdravo, kako si?"), ("Hello, café 👍", "Hello, café 👍"), ("", "")])
+    assert wrong == []
+}
+
+test "Serbian digraph and accented capitals" {
+    let wrong = serbian_check([("Љубав ЉУБАВ", "Ljubav LJUBAV"), ("Њива КОЊ Џ", "Njiva KONJ Dž"), ("Ђак Ћуп Чај Жаба Шума", "Đak Ćup Čaj Žaba Šuma")])
+    assert wrong == []
+}

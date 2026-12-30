@@ -1,0 +1,21 @@
+namespace pippo
+
+// Writing the files in the data folder.
+
+/// Renames `path` to the first free `path.bad-N`.
+priv fn store_back_up(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = 1
+    while std.sys.Fs.exists("$path.bad-$n")? {
+        n += 1
+    }
+    std.sys.Fs.rename(path, "$path.bad-$n")?
+}
+
+priv fn store_write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = (try std.path.parent(path)).ok()
+    if folder is .Some(dir) {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    let bytes = std.bytes.of_str(text)
+    std.sys.Fs.write_atomic(path, bytes.view_of())?
+}

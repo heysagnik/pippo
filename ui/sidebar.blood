@@ -1,0 +1,104 @@
+namespace pippo
+
+// The sidebar: a search over a list of the pages, or in a narrow window only the
+// pages' icons.
+
+priv const UI_ITEM: f32 = 32.0
+priv const UI_ITEM_GAP: f32 = 2.0
+priv const UI_GROUP_GAP: f32 = 12.0
+
+/// Whether a group of pages starts with `page`.
+priv fn ui_page_leads(page: UiPage) -> bool { page == .Microphone || page == .History }
+
+priv fn ui_page_icon(page: UiPage) -> UiIcon {
+    match page {
+        .General => .AdjustmentsHorizontal,
+        .Shortcuts => .Keyboard,
+        .Microphone => .Microphone,
+        .Transcription => .Waveform,
+        .Vocabulary => .Book,
+        .Dictating => .Broadcast,
+        .History => .History,
+        .About => .InfoCircle,
+    }
+}
+
+pub fn ui_sidebar(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let side = if t.narrow() { UI_S } else { UI_M }
+    v.col("sidebar", ui.Box { w: .Fixed { pt: t.sidebar() }, h: .Fill, pad: ui.Insets { left: side, top: UI_XL, right: side, bottom: UI_M } }) { mut v =>
+        if t.narrow() {
+            v.row("brand", ui.Box { justify: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: UI_M } }) { mut v => ui_mark(mut v, "icon", UI_ITEM) }
+        } else {
+            v.col("top", ui.Box { gap: UI_L, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: UI_L } }) { mut v =>
+                v.row("brand", ui.Box { pad: ui.Insets.xy(UI_S, 0.0) }) { mut v =>
+                    ui_wordmark(mut v, "name", t.text)
+                }
+                ui_search(mut v, "Search", m.find, t) { move text => .Find(text) }
+            }
+        }
+        let place: f32 = 0.0
+        let chosen: f32 = 0.0
+        for page in ui_pages() {
+            place += if ui_page_leads(page) { UI_GROUP_GAP } else { 0.0 }
+            if page == m.page {
+                chosen = place
+            }
+            place += UI_ITEM + UI_ITEM_GAP
+        }
+        let top = v.spring("chosen", chosen, UI_SLIDING)
+        v.stack("pages", ui.Box {}) { mut v =>
+            if !m.finding() {
+                v.row("place", ui.Box { pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    ui_box(mut v, "chosen", .Fill, .Fixed { pt: UI_ITEM }, t.lit, UI_R)
+                }
+            }
+            v.col("items", ui.Box { gap: UI_ITEM_GAP }) { mut v =>
+                for page in ui_pages() {
+                    let name = ui_page_name(page)
+                    v.col("$page", ui.Box { pad: ui.Insets { left: 0.0, top: if ui_page_leads(page) { UI_GROUP_GAP } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        ui_item(mut v, ui_page_icon(page), name, page == m.page && !m.finding(), t, .Page(page))
+                    }
+                }
+            }
+        }
+        ui_space(mut v, "fill", .Fill, .Fill)
+        ui_foot(m, t, mut v)
+    }
+}
+
+/// The version, and the way to a newer one once there is one.
+priv fn ui_foot(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let label = "Update available"
+    v.row("foot", ui.Box { min_h: UI_CONTROL, align: .Center, justify: if t.narrow() { .Center } else { .Start }, pad: ui.Insets { left: if t.narrow() { 0.0 } else { UI_S }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if !t.narrow() {
+            ui_text(mut v, "version", "v$APP_VERSION", .Fill, ui_small(), t.faint)
+        }
+        if m.offered is .None {
+            return
+        }
+        if t.narrow() {
+            ui_icon_button(mut v, "update", .Download, label, t, .Page(.About))
+        } else {
+            let touch = ui_touch(mut v, "update", t)
+            let style = v.style(ui.Style {
+                font: ui_font(12.0, UI_FACE_MEDIUM, 16.0), color: .Some(t.text), bg: .Some(touch.fill(t.field, t.lit, t.down)),
+                radius: UI_R, scale: 1.0 - UI_SINK * touch.held, pad: ui.Insets.xy(UI_S, 6.0), text_align: .Some(.Center),
+            })
+            v.button_box("update", label, .Hug, .Fixed { pt: UI_CONTROL }, style, .Page(.About))
+        }
+    }
+}
+
+priv fn ui_item(mut v: ui.View<UiMsg>, icon: UiIcon, label: str, on: bool, t: UiTheme, move msg: UiMsg) {
+    let touch = ui_touch(mut v, label, t)
+    let ink = if on { t.text } else { t.muted }
+    let style = v.style(ui.Style { radius: UI_R, bg: .Some(if on { ui_clear() } else { touch.tint(t) }), scale: 1.0 - UI_SINK * touch.held })
+    v.row(label, ui.Box { style, h: .Fixed { pt: UI_ITEM }, gap: UI_S, align: .Center, justify: if t.narrow() { .Center } else { .Start }, pad: ui.Insets.xy(if t.narrow() { 0.0 } else { UI_S }, 0.0) }) { mut v =>
+        ui_icon(mut v, "icon", icon, ink)
+        if !t.narrow() {
+            ui_text(mut v, "label", label, .Fill, if on { ui_strong() } else { ui_body() }, ink)
+        }
+    }
+    v.on_click(move msg)
+    v.describe_label(label)
+}

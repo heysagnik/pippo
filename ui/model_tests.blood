@@ -1,0 +1,390 @@
+namespace pippo
+
+test "vocabulary edits are saved and reach the recognizer" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d")?
+        std.sys.write_text("/d/vocabulary.txt", "Kubectl\n\nteh => the\n")?
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.AddTerm, 0)
+        let _ = m.update(.WordWritten { at: 2, text: "OpenCode" }, 0)
+        assert m.update(.WordHeard { at: 2, text: "open code" }, 0) is .Configure
+        assert m.config().vocabulary == "Kubectl\nteh => the\nopen code => OpenCode"
+        assert m.words[1].heard == "teh"
+        assert m.words[1].written == "the"
+        let _ = m.update(.RemoveWord(0), 0)
+        let _ = m.update(.AddTerm, 0)
+        let _ = m.update(.RemoveWord(0), 0)
+        assert std.sys.Fs.read_text("/d/vocabulary.txt")? == "open code => OpenCode\n"
+    }
+}
+test "output steps are saved in settings" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        assert m.update(.ToggleLowercase, 0) is .Configure
+        let _ = m.update(.UsePlace(.Top), 0)
+        let back = Settings.load("/d/settings.json")
+        assert back.output.lowercase
+        assert back.output.cleanup
+        assert back.place == .Top
+    }
+}
+
+test "history follows retention, delete and a two step clear" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.Delivered { heard: Heard { text: "one" }, app: "a.exe" }, 1000)
+        let _ = m.update(.Delivered { heard: Heard { text: "two" }, app: "a.exe" }, 2000)
+        assert History.load("/d/history.json", 2000, .Week).entries.len() == 2
+        let _ = m.update(.Delete(1), 3000)
+        let _ = m.update(.Clear, 3000)
+        assert m.history.entries.len() == 1
+        let _ = m.update(.Clear, 3000)
+        assert m.history.entries.is_empty()
+        let _ = m.update(.Keep(.Off), 3000)
+        let _ = m.update(.Delivered { heard: Heard { text: "three" }, app: "a.exe" }, 4000)
+        assert History.load("/d/history.json", 4000, .Forever).entries.is_empty()
+    }
+}
+
+test "keeping history again keeps recordings again" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        m.settings.recordings = true
+        assert m.update(.Keep(.Off), 0) is .Configure
+        assert !m.config().keep_clips
+        assert m.update(.Keep(.Week), 0) is .Configure
+        assert m.config().keep_clips
+    }
+}
+
+test "what is too old goes from the disk too" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/recordings")?
+        std.sys.write_text("/d/recordings/1.wav", "x")?
+        std.sys.write_text("/d/recordings/2.wav", "x")?
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.Delivered { heard: Heard { text: "one", clip: "1.wav" }, app: "a" }, 0)
+        let _ = m.update(.Delivered { heard: Heard { text: "two", clip: "2.wav" }, app: "a" }, HISTORY_DAY_MS)
+        let back = UiModel.load("/d", 7 * HISTORY_DAY_MS + 1)
+        assert back.history.entries.len() == 1
+        assert History.load("/d/history.json", 0, .Forever).entries.len() == 1
+        assert !std.sys.Fs.exists("/d/recordings/1.wav")? && std.sys.Fs.exists("/d/recordings/2.wav")?
+        back.prune(9 * HISTORY_DAY_MS)
+        assert History.load("/d/history.json", 0, .Forever).entries.is_empty()
+        assert !std.sys.Fs.exists("/d/recordings/2.wav")?
+    }
+}
+
+test "ages" {
+    assert ui_age(0, 59999) == "just now"
+    assert ui_age(0, 5 * 60000) == "5 min ago"
+    assert ui_age(0, 2 * HISTORY_DAY_MS) == "2 d ago"
+}
+
+test "the microphone meter rises faster than it falls" {
+    let rise = ui_follow(0.0, 1.0, 0.016)
+    let fall = 1.0 - ui_follow(1.0, 0.0, 0.016)
+    assert rise > fall
+    assert rise > 0.0 && rise < 1.0
+    assert ui_follow(0.0, 1.0, 100.0) <= 1.0
+}
+
+test "the indicator shows silence flat and speech tall, however loud the voice" {
+    for loud in [0.2f32, 0.02] {
+        let wave = UiWave.new()
+        for _ in 0u64..40 {
+            wave.hear(160.0 * 0.0005 * 0.0005, 160)
+        }
+        assert wave.count == 10 && wave.level(9) == 0.0
+        for _ in 0u64..4 {
+            wave.hear(160.0 * loud * loud, 160)
+        }
+        assert wave.level(10) > 0.6 && wave.level(9) == 0.0
+    }
+}
+
+test "the indicator scrolls after what it has heard, and never past it" {
+    let wave = UiWave.new()
+    wave.advance(1.0)
+    assert wave.head == 0.0
+    for _ in 0u64..40 {
+        wave.hear(0.0, 160)
+    }
+    wave.advance(0.04)
+    assert wave.head > 1.0 && wave.head < 10.0
+    wave.advance(10.0)
+    assert wave.head == 10.0
+}
+
+test "changing the page closes its menu and stops recording a shortcut" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.RecordShortcut(.PasteLast), 0)
+        let _ = m.update(.Page(.History), 0)
+        assert m.page == .History && m.recording is .None
+        let _ = m.update(.Menu(.Retention), 0)
+        let _ = m.update(.Page(.Microphone), 0)
+        assert m.menu == .None
+    }
+}
+
+test "the search finds settings by their words, and a page ends it" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.Find("  Bluetooth MIC "), 0)
+        assert m.finding()
+        assert ui_found(.Microphone, m) == [.Bluetooth]
+        assert ui_found(.History, m).is_empty()
+        let _ = m.update(.Find("history"), 0)
+        assert ui_found(.History, m).len() == ui_page_settings(.History, m).len()
+        let _ = m.update(.Page(.General), 0)
+        assert !m.finding()
+    }
+}
+
+test "About opens the source code and the data folder" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let source = m.update(.OpenSource, 0)
+        assert source is .Open(at) && at == UI_SOURCE
+        let folder = m.update(.OpenFolder, 0)
+        assert folder is .Open(at) && at == "/d"
+    }
+}
+
+test "an update is checked for, downloaded, cancelled and installed" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let found = Update { version: "9.0.0", notes: "", bytes: 200, assets: [] }
+        assert m.update(.CheckUpdate, 0) is .Update(.Check)
+        assert m.update(.CheckUpdate, 0) is .None
+        let _ = m.update(.Release(.Available(found.clone())), 0)
+        assert m.update(.DownloadUpdate, 0) is .Update(.Download(_))
+        m.release_bytes = 50
+        assert m.release_percent() == 25
+        assert m.update(.InstallUpdate, 0) is .None
+        assert m.update(.CancelUpdate, 0) is .CancelUpdate
+        let _ = m.update(.Release(.Failed(.Cancelled)), 0)
+        assert m.release == .Some(.Available(found))
+        let _ = m.update(.Release(.Ready), 0)
+        assert m.update(.InstallUpdate, 0) is .Install
+    }
+}
+
+test "pippo looks for updates after the start and then daily" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let start: u64 = 5000
+        m.check_at_ns = start + UI_FIRST_CHECK_NS
+        assert !m.check_due(start)
+        assert !m.check_due(start + UI_FIRST_CHECK_NS - 1)
+        let first = start + UI_FIRST_CHECK_NS
+        assert m.check_due(first)
+        assert !m.check_due(first + 1)
+        let _ = m.update(.Release(.Failed(.Offline)), 0)
+        assert !m.check_due(first + UI_CHECK_NS - 1)
+        assert m.check_due(first + UI_CHECK_NS)
+        let _ = m.update(.Release(.NoReleases), 0)
+        // Not while an update is being fetched, and then not until a day later.
+        m.release = .Some(.Downloading { bytes: 1 })
+        assert !m.check_due(first + 2 * UI_CHECK_NS)
+        m.release = .None
+        assert !m.check_due(first + 2 * UI_CHECK_NS + 1)
+        assert m.check_due(first + 3 * UI_CHECK_NS)
+    }
+}
+
+test "a check nobody asked for shows only a newer release" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let silent: Vec<UpdateState> = [.NoReleases, .UpToDate, .Failed(.Offline)]
+        for state in silent {
+            assert m.check_due(m.check_at_ns)
+            let _ = m.update(.Release(.Checking), 0)
+            assert m.release is .None
+            let _ = m.update(.Release(state.clone()), 0)
+            assert m.release is .None && m.offered is .None && !m.checking_quietly
+        }
+        // Asked for meanwhile, the same check answers out loud.
+        assert m.check_due(m.check_at_ns)
+        assert m.update(.CheckUpdate, 0) is .None
+        let _ = m.update(.Release(.UpToDate), 0)
+        assert m.release == .Some(.UpToDate)
+        assert m.check_due(m.check_at_ns)
+        let found = Update { version: "9.0.0", notes: "", bytes: 200, assets: [] }
+        let _ = m.update(.Release(.Available(found.clone())), 0)
+        assert m.release == .Some(.Available(found.clone())) && m.offered == .Some(found)
+    }
+}
+
+test "a model is used once it has loaded" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/models")?
+        std.sys.write_text(speech_path("/d", "hi-mr-ur"), "x")?
+        let m = UiModel.load("/d", 0)
+        let hindi = speech_index(m.models, "hi-mr-ur") ?? 0
+        let chosen = Speech { model: "hi-mr-ur", language: "hi" }
+        assert m.update(.UseModel(0), 0) is .None
+        assert m.update(.UseModel(hindi), 0) is .Configure
+        assert m.config().speech == chosen
+        assert m.settings.speech == Speech {}
+        // Neither the model in use nor the one loading can be deleted.
+        let _ = m.update(.DeleteModel(hindi), 0)
+        assert m.models[hindi].installed
+        let _ = m.update(.SpeechReady(chosen.clone()), 0)
+        assert Settings.load("/d/settings.json").speech == chosen
+        assert m.update(.UseLanguage(Speech { model: "hi-mr-ur", language: "ur" }), 0) is .Configure
+        let _ = m.update(.SpeechFailed(Speech { model: "hi-mr-ur", language: "ur" }), 0)
+        assert m.config().speech == chosen
+        assert !m.error.is_empty()
+    }
+}
+
+test "models are downloaded one at a time and deleted" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/models")?
+        std.sys.write_text(speech_file_path("/d", speech_vad().name), "x")?
+        let m = UiModel.load("/d", 0)
+        assert m.update(.Download(3), 0) is .Fetch(_)
+        assert m.update(.Download(4), 0) is .None
+        std.sys.write_text(speech_path("/d", m.models[3].file), "x")?
+        let _ = m.update(.Fetched(.Done), 0)
+        assert m.download is .None
+        assert m.models[3].installed
+        assert m.update(.Download(3), 0) is .None
+        let _ = m.update(.DeleteModel(3), 0)
+        assert !m.models[3].installed
+        let _ = m.update(.Fetched(.Offline), 0)
+        assert !m.error.is_empty()
+    }
+}
+
+test "a recorded shortcut is saved, and opening a dialog stops recording" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.RecordShortcut(.Dictation), 0)
+        let _ = m.update(.Recorded { slot: .Dictation, step: .Refuse("no") }, 0)
+        assert m.recording == .Some(.Dictation) && m.recorder_refusal == "no"
+        let _ = m.update(.Recorded { slot: .Dictation, step: .Take(Shortcut { vk: 0xA3 }) }, 0)
+        assert m.recording is .None
+        assert Settings.load("/d/settings.json").shortcut.label() == "Right Ctrl"
+        let _ = m.update(.RecordShortcut(.Dictation), 0)
+        let _ = m.update(.Past(true), 0)
+        assert m.recording is .None
+        let _ = m.update(.Recorded { slot: .PasteLast, step: .Take(Shortcut { vk: 0x78 }) }, 0)
+        let _ = m.update(.UseMode(.Tap), 0)
+        let back = Settings.load("/d/settings.json")
+        assert back.paste_last.label() == "F9"
+        assert back.mode == .Tap
+        assert back.shortcut.label() == "Right Ctrl"
+    }
+}
+
+test "auto offers what is installed, and picking a language turns it off" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/models")?
+        std.sys.write_text(speech_path("/d", "hi-mr-ur"), "x")?
+        let m = UiModel.load("/d", 0)
+        assert m.config().choices.len() == 4
+        let _ = m.update(.UseLanguage(Speech { model: "hi-mr-ur", language: "hi" }), 0)
+        assert m.config().choices.is_empty()
+        assert m.update(.UseAuto, 0) is .Configure
+        assert Settings.load("/d/settings.json").auto
+        assert m.config().choices[0].language == "hi"
+    }
+}
+
+test "a recording is transcribed again and deleted with its entry" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/recordings")?
+        std.sys.write_text("/d/recordings/1.wav", "x")?
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.Delivered { heard: Heard { text: "helo", clip: "1.wav" }, app: "a" }, 1)
+        assert m.update(.Rehear(1), 2) is .Rehear(_)
+        assert m.update(.Rehear(1), 2) is .None
+        let _ = m.update(.Reheard { id: 1, text: "hello", language: "en" }, 3)
+        assert m.history.entries[0].text == "hello"
+        assert m.history.entries[0].language == "en"
+        let _ = m.update(.Delete(1), 4)
+        assert !std.sys.Fs.exists("/d/recordings/1.wav")?
+    }
+}
+
+test "a chosen microphone is kept by name, for when it is not connected" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        m.mics = ui_mics("{a}\t0\tDesk mic\n{b}\t1\tHeadset\n")
+        assert m.mics.len() == 2 && m.mics[1].bluetooth && !m.mics[0].bluetooth
+        let _ = m.update(.Menu(.Microphone), 0)
+        let _ = m.update(.UseMicrophone("{b}"), 0)
+        assert m.menu == .Microphone
+        let back = Settings.load("/d/settings.json")
+        assert back.microphone == "{b}" && back.microphone_name == "Headset"
+        let _ = m.update(.UseMicrophone(""), 0)
+        assert Settings.load("/d/settings.json").microphone_name.is_empty()
+    }
+}
+
+test "a slider saves once it is let go" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        assert m.update(.Volume { percent: 80, done: false }, 0) is .None
+        assert Settings.load("/d/settings.json").sounds.volume == 50
+        assert m.update(.Volume { percent: 85, done: true }, 0) is .Sound
+        let _ = m.update(.LowerTo { percent: 35, done: true }, 0)
+        let back = Settings.load("/d/settings.json")
+        assert back.sounds.volume == 85 && back.lower_to == 35
+    }
+}
+
+test "English letters are offered for Hindi and Marathi, and remembered" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/models")?
+        std.sys.write_text(speech_path("/d", "hi-mr-ur"), "x")?
+        let m = UiModel.load("/d", 0)
+        assert m.romanizing() == "hi"
+        let _ = m.update(.UseLanguage(Speech { model: "hi-mr-ur", language: "ur" }), 0)
+        assert m.romanizing() == ""
+        assert !ui_page_settings(.Transcription, m).contains(.Romanize)
+        let _ = m.update(.UseLanguage(Speech { model: "hi-mr-ur", language: "mr" }), 0)
+        assert ui_page_settings(.Transcription, m).contains(.Romanize)
+        assert m.update(.ToggleRomanize, 0) is .Configure
+        assert m.config().processing.marathi_letters && m.config().processing.hindi_letters
+        let _ = m.update(.UseLanguage(Speech { model: "hi-mr-ur", language: "hi" }), 0)
+        let _ = m.update(.ToggleRomanize, 0)
+        assert !Settings.load("/d/settings.json").output.hindi_letters
+    }
+}
+
+test "English letters are offered for Bengali and on by default" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/models")?
+        std.sys.write_text(speech_path("/d", "bn"), "x")?
+        let m = UiModel.load("/d", 0)
+        assert ui_page_settings(.Transcription, m).contains(.RomanizeBengali)
+        let _ = m.update(.UseLanguage(Speech { model: "bn", language: "bn" }), 0)
+        assert m.config().processing.bengali_letters
+        assert m.update(.ToggleRomanizeBengali, 0) is .Configure
+        assert !Settings.load("/d/settings.json").output.bengali_letters
+        let _ = m.update(.UseLanguage(Speech { model: "gu-bn-pa-si-or-as", language: "as" }), 0)
+        assert !ui_page_settings(.Transcription, m).contains(.RomanizeBengali)
+    }
+}
+
+test "a correction made twice joins the vocabulary and removing it sticks" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        assert m.settings.learn
+        for turn in 0u64..2 {
+            let effect = m.update(.Corrected([Correction { heard: "cloud", written: "Claude" }]), 0)
+            assert (effect is .Configure) == (turn == 1)
+        }
+        assert m.vocabulary_text() == "cloud => Claude"
+        assert m.learned.has("cloud", "Claude")
+        let _ = m.update(.RemoveWord(0), 0)
+        for _ in 0u64..2 {
+            let _ = m.update(.Corrected([Correction { heard: "cloud", written: "Claude" }]), 0)
+        }
+        assert m.words.is_empty()
+    }
+}

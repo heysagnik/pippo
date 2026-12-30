@@ -1,0 +1,307 @@
+namespace pippo
+
+// Buttons, switches, keycaps, selects, fields and sliders.
+
+priv const UI_SLIDER_THUMB: f32 = 16.0
+priv const UI_PERCENT_W: f32 = 36.0
+
+/// How a sliding selection or switch thumb settles.
+pub const UI_SLIDE: motion.Spring = motion.Spring { duration: 0.22, bounce: 0.1 }
+pub const UI_SLIDING: motion.Token = motion.Token { enter: UI_SLIDE, exit: UI_SLIDE }
+/// How much smaller a held control is; big ones half of it.
+priv const UI_SINK: f32 = 0.03
+/// A press goes down at once and comes back with a little life.
+priv const UI_PRESS: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.1, bounce: 0.0 },
+    exit: motion.Spring { duration: 0.22, bounce: 0.25 },
+}
+
+/// The opacity of a surface opened by `shown`. It is solid well before it settles, so
+/// that what it covers does not show through its text.
+pub fn ui_solid(shown: f32) -> f32 { ui.clamp01(2.5 * shown) }
+
+/// How far a control has come from rest to being pointed at and to being held down,
+/// each 0 to 1. `held` springs back past 0 for a moment.
+@derive(Copy)
+pub struct UiTouch {
+    pub lit: f32
+    pub held: f32
+}
+
+/// The touch of the control `key` in the current container.
+pub fn ui_touch(mut v: ui.View<UiMsg>, key: str, t: UiTheme) -> UiTouch {
+    let id = v.scope_id().child(key)
+    let held = t.place.held == id
+    let lit = held || v.is_hovered(id)
+    UiTouch { lit: v.spring("$key-lit", if lit { 1.0 } else { 0.0 }, motion.SWIFT), held: v.spring("$key-held", if held { 1.0 } else { 0.0 }, UI_PRESS) }
+}
+
+/// A fill that goes from `rest` to `lit` under the pointer and to `held` when pressed.
+pub fn UiTouch.fill(touch: UiTouch, rest: ui.Color, lit: ui.Color, held: ui.Color) -> ui.Color {
+    rest.mix_srgb(lit, ui.clamp01(touch.lit)).mix_srgb(held, ui.clamp01(touch.held))
+}
+
+/// The same for a control with no fill of its own.
+pub fn UiTouch.tint(touch: UiTouch, t: UiTheme) -> ui.Color {
+    t.lit.mix_srgb(t.down, ui.clamp01(touch.held)).with_alpha(ui.clamp01(touch.lit))
+}
+
+/// A neutral or, with `ink` set to the danger colour, destructive button.
+pub fn ui_button(mut v: ui.View<UiMsg>, key: str, label: str, t: UiTheme, ink: ui.Color, move msg: UiMsg) {
+    let touch = ui_touch(mut v, key, t)
+    let style = v.style(ui.Style {
+        font: ui_strong(), color: .Some(ink), bg: .Some(touch.fill(t.field, t.lit, t.down)),
+        radius: UI_R, scale: 1.0 - UI_SINK * touch.held, pad: ui.Insets.xy(UI_M, UI_XS), text_align: .Some(.Center),
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: UI_CONTROL }, style, move msg)
+}
+
+/// The one button filled with ink.
+pub fn ui_primary_button(mut v: ui.View<UiMsg>, key: str, label: str, t: UiTheme, move msg: UiMsg) {
+    let touch = ui_touch(mut v, key, t)
+    let style = v.style(ui.Style {
+        font: ui_strong(), color: .Some(t.base), radius: UI_R, scale: 1.0 - UI_SINK * touch.held,
+        bg: .Some(touch.fill(t.text, t.text.mix_srgb(t.base, 0.12), t.text.mix_srgb(t.base, 0.24))),
+        pad: ui.Insets.xy(UI_M, UI_XS), text_align: .Some(.Center),
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: UI_CONTROL }, style, move msg)
+}
+
+pub fn ui_icon_button(mut v: ui.View<UiMsg>, key: str, icon: UiIcon, label: str, t: UiTheme, move msg: UiMsg) {
+    let touch = ui_touch(mut v, key, t)
+    let style = v.style(ui.Style { radius: UI_R, bg: .Some(touch.tint(t)), scale: 1.0 - UI_SINK * touch.held })
+    v.row(key, ui.Box { style, w: .Fixed { pt: UI_CONTROL }, h: .Fixed { pt: UI_CONTROL }, align: .Center, justify: .Center }) { mut v =>
+        ui_icon(mut v, "icon", icon, t.muted)
+    }
+    v.on_click(move msg)
+    v.describe_label(label)
+}
+
+/// A capsule with a white knob, 36 by 16.
+pub fn ui_switch(mut v: ui.View<UiMsg>, key: str, label: str, on: bool, t: UiTheme, move msg: UiMsg) {
+    let touch = ui_touch(mut v, key, t)
+    let turned = ui.clamp01(v.spring("$key-on", if on { 1.0 } else { 0.0 }, UI_SLIDING))
+    // Held, the knob reaches towards the other end.
+    let width = 22.0 + 3.0 * ui.clamp01(touch.held)
+    let left = 1.5 + (36.0 - 3.0 - width) * turned
+    let track = v.style(ui.Style { bg: .Some(t.track.mix_srgb(t.accent, turned)), corners: .Capsule })
+    v.row(key, ui.Box { style: track, w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 16.0 }, align: .Center, pad: ui.Insets { left, top: 1.5, right: 0.0, bottom: 1.5 } }) { mut v =>
+        let knob = v.style(ui.Style { bg: .Some(ui_hex(0xffffff)), corners: .Capsule, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.2 })
+        v.rect("knob", ui.Box { style: knob, w: .Fixed { pt: width }, h: .Fixed { pt: 13.0 } })
+    }
+    v.on_click(move msg)
+    v.describe_switch(on)
+    v.describe_label(label)
+}
+
+/// How big keycaps are. `skirt` is how far a key's side shows under its face, and
+/// `travel` how far a press sinks it.
+@derive(Copy)
+pub struct UiCaps {
+    pub height: f32
+    pub inset: f32
+    pub gap: f32
+    pub radius: f32
+    pub skirt: f32
+    pub travel: f32
+    pub size: f32
+    /// The space bar's least width.
+    pub bar: f32
+}
+
+pub const UI_CAPS: UiCaps = UiCaps { height: 24.0, inset: 8.0, gap: 4.0, radius: 7.0, skirt: 2.0, travel: 1.5, size: 11.0, bar: 24.0 }
+/// The dictation keys on the General page.
+pub const UI_CAPS_BIG: UiCaps = UiCaps { height: 44.0, inset: 14.0, gap: 6.0, radius: 10.0, skirt: 3.0, travel: 2.5, size: 14.0, bar: 112.0 }
+
+priv fn UiCaps.legend(caps: UiCaps) -> ui.Font { ui_font(caps.size, UI_FACE_MEDIUM, caps.size + 5.0) }
+
+/// Keys side by side, pressed `down` by 0 to 1.
+priv fn ui_keycaps(mut v: ui.View<UiMsg>, key: str, labels: Vec<str>, caps: UiCaps, down: f32, t: UiTheme) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: caps.height }, gap: caps.gap }) { mut v =>
+        for at in 0..labels.len() {
+            ui_keycap(mut v, "cap-$at", labels[at], caps, down, t)
+        }
+    }
+}
+
+/// A key: a face on a darker body that shows as its bottom edge.
+priv fn ui_keycap(mut v: ui.View<UiMsg>, key: str, label: str, caps: UiCaps, down: f32, t: UiTheme) {
+    let least = if label == "Space" { caps.bar } else { caps.height }
+    let width = std.num.max<f32>(v.measure_text(label, caps.legend()) + 2.0 * caps.inset, least)
+    let sunk = caps.travel * down
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: caps.height }, pad: ui.Insets { left: 0.0, top: sunk, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let body = v.style(ui.Style { bg: .Some(t.cap_side), radius: caps.radius, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.2 - 0.14 * down })
+        v.col("body", ui.Box { style: body, h: .Fixed { pt: caps.height - sunk }, pad: ui.Insets { left: 1.0, top: 1.0, right: 1.0, bottom: caps.skirt - sunk } }) { mut v =>
+            let face = v.style(ui.Style { bg: .Some(t.cap.mix_srgb(t.cap_down, down)), radius: caps.radius - 1.0 })
+            v.row("face", ui.Box { style: face, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                ui_text(mut v, "label", label, .Hug, caps.legend(), t.text)
+            }
+        }
+    }
+}
+
+/// A shortcut's keys, which listen for new ones when clicked.
+pub fn ui_shortcut(mut v: ui.View<UiMsg>, slot: ShortcutSlot, shortcut: Shortcut, name: str, caps: UiCaps, m: UiModel, t: UiTheme) {
+    let listening = m.recording == .Some(slot)
+    let touch = ui_touch(mut v, "keys", t)
+    let pressed = std.num.max<f32>(v.spring("keys-down", if listening { 1.0 } else { 0.0 }, motion.SWIFT), touch.held)
+    if listening && m.recorder_held.is_empty() {
+        let style = v.style(ui.Style { bg: .Some(ui_clear()), radius: caps.radius, border_w: 1.0, border: .Some(t.accent) })
+        v.row("keys", ui.Box { style, w: .Hug, h: .Fixed { pt: caps.height }, align: .Center, pad: ui.Insets.xy(caps.inset, 0.0) }) { mut v =>
+            ui_text(mut v, "text", "Press keys", .Hug, caps.legend(), t.muted)
+        }
+    } else {
+        let labels = if listening { m.recorder_held.clone() } else { shortcut.caps() }
+        ui_keycaps(mut v, "keys", labels, caps, ui.clamp01(std.num.max<f32>(pressed, 0.3 * touch.lit)), t)
+    }
+    v.on_click(.RecordShortcut(slot))
+    v.describe_label(if listening { "Stop listening for keys" } else { "$name, ${shortcut.label()}. Change" })
+}
+
+/// The most room a menu takes, seven choices.
+pub const UI_MENU_H: f32 = 7.0 * UI_CONTROL + 2.0 * UI_XS
+
+/// Plain text that opens something: `value`, and what `mark` adds.
+pub fn ui_value(mut v: ui.View<UiMsg>, key: str, value: str, t: UiTheme, mark: |mut ui.View<UiMsg>| -> ()) {
+    let touch = ui_touch(mut v, key, t)
+    let style = v.style(ui.Style { radius: UI_R, bg: .Some(touch.tint(t)), scale: 1.0 - UI_SINK * touch.held })
+    v.row(key, ui.Box { style, w: .Hug, h: .Fixed { pt: UI_CONTROL }, gap: UI_XS, align: .Center, pad: ui.Insets { left: UI_S, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let fitted = ui_fit(mut v, value, ui_strong(), t.control() - UI_S - UI_XS - UI_ICON)
+        ui_text(mut v, "label", fitted, .Hug, ui_strong(), t.text)
+        mark(mut v)
+    }
+}
+
+/// A select: its value, and under or over it, when open, the choices `body` adds.
+pub fn ui_select(mut v: ui.View<UiMsg>, label: str, value: str, open: bool, t: UiTheme, move toggle: UiMsg, body: |mut ui.View<UiMsg>| -> ()) {
+    let shown = v.spring("open", if open { 1.0 } else { 0.0 }, motion.SWIFT)
+    // Only a menu needs more room than the value.
+    v.col("select", ui.Box { w: if shown > 0.0 { .Fixed { pt: t.control() } } else { .Hug }, h: .Fixed { pt: UI_CONTROL }, gap: UI_XS, align: .End, justify: if t.place.menu_up { .End } else { .Start } }) { mut v =>
+        if shown > 0.0 && t.place.menu_up {
+            ui_menu(mut v, shown, t) { mut v => body(mut v) }
+        }
+        ui_value(mut v, "value", value, t) { mut v => ui_chevron(mut v, "chevron", shown, t.muted) }
+        v.on_click(move toggle)
+        v.describe_label("$label, $value")
+        if shown > 0.0 && !t.place.menu_up {
+            ui_menu(mut v, shown, t) { mut v => body(mut v) }
+        }
+    }
+}
+
+/// A select's choices, opening out of the select by `shown`.
+priv fn ui_menu(mut v: ui.View<UiMsg>, shown: f32, t: UiTheme, body: |mut ui.View<UiMsg>| -> ()) {
+    let menu = v.style(ui.Style {
+        bg: .Some(t.raised), radius: UI_R, border_w: 1.0, border: .Some(t.border), overlay: true,
+        shadow_blur: 16.0, shadow_dy: 6.0, shadow_alpha: 0.2, opacity: ui_solid(shown), scale: 0.95 + 0.05 * shown,
+        anchor_y: if t.place.menu_up { 1.0 } else { 0.0 },
+    })
+    v.scroll("menu", ui.Box { style: menu, max_h: t.place.menu_h, pad: ui.Insets.all(UI_XS) }) { mut v => body(mut v) }
+}
+
+pub fn ui_choice(mut v: ui.View<UiMsg>, key: str, label: str, on: bool, t: UiTheme, move msg: UiMsg) {
+    ui_choice_about(mut v, key, label, "", on, t, move msg)
+}
+
+/// A choice with `about` under its label when not empty.
+pub fn ui_choice_about(mut v: ui.View<UiMsg>, key: str, label: str, about: str, on: bool, t: UiTheme, move msg: UiMsg) {
+    let touch = ui_touch(mut v, key, t)
+    let style = v.style(ui.Style { radius: UI_R - UI_XS, bg: .Some(touch.tint(t)) })
+    v.row(key, ui.Box { style, min_h: UI_CONTROL, gap: UI_S, align: .Center, pad: ui.Insets.xy(UI_S, 5.0) }) { mut v =>
+        v.col("copy", ui.Box {}) { mut v =>
+            ui_text(mut v, "label", label, .Fill, ui_prose(), t.text)
+            if !about.is_empty() {
+                ui_text(mut v, "about", about, .Fill, ui_small(), t.muted)
+            }
+        }
+        if on {
+            ui_icon(mut v, "check", .Check, t.text)
+        }
+    }
+    v.on_click(move msg)
+}
+
+/// A field's look; an empty one shows its placeholder in the faint ink.
+pub fn ui_input(mut v: ui.View<UiMsg>, value: str, left: f32, t: UiTheme) -> ui.FieldSpec {
+    let style = v.style(ui.Style {
+        font: ui_body(), color: .Some(if value.is_empty() { t.faint } else { t.text }), bg: .Some(t.field), radius: UI_R, pad: ui.Insets { left, top: UI_XS, right: UI_M, bottom: UI_XS },
+    })
+    ui.FieldSpec { style, h: .Fixed { pt: UI_CONTROL } }
+}
+
+pub fn ui_search(mut v: ui.View<UiMsg>, hint: str, query: str, t: UiTheme, send: |move str| -> UiMsg) {
+    v.stack("search", ui.Box {}) { mut v =>
+        let spec = ui_input(mut v, query, UI_M + UI_ICON + UI_S, t)
+        v.field("query", hint, query, spec, send)
+        v.row("glass", ui.Box { h: .Fixed { pt: UI_CONTROL }, align: .Center, pad: ui.Insets.xy(UI_M, 0.0) }) { mut v =>
+            ui_icon(mut v, "icon", .Search, t.muted)
+        }
+    }
+}
+
+/// One choice among several, as `body` pictures it; the chosen one has a check.
+pub fn ui_tile(mut v: ui.View<UiMsg>, label: str, w: ui.Sizing, on: bool, t: UiTheme, move msg: UiMsg, body: |mut ui.View<UiMsg>| -> ()) {
+    let touch = ui_touch(mut v, label, t)
+    let chosen = ui.clamp01(v.spring("$label-chosen", if on { 1.0 } else { 0.0 }, motion.SWIFT))
+    let style = v.style(ui.Style {
+        radius: UI_R_OPTION, border_w: 1.0 + 0.5 * chosen, border: .Some(t.line.mix_srgb(t.faint, chosen)),
+        bg: .Some(touch.tint(t)), scale: 1.0 - UI_SINK / 2.0 * touch.held,
+    })
+    v.stack(label, ui.Box { style, w }) { mut v =>
+        body(mut v)
+        if chosen > 0.0 {
+            v.row("corner", ui.Box { justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
+                let badge = v.style(ui.Style { bg: .Some(t.accent), corners: .Circle, opacity: chosen, scale: 0.8 + 0.2 * chosen })
+                v.row("badge", ui.Box { style: badge, w: .Fixed { pt: UI_ICON }, h: .Fixed { pt: UI_ICON }, align: .Center, justify: .Center }) { mut v =>
+                    ui_icon_in(mut v, "check", .Check, 12.0, ui_hex(0xffffff))
+                }
+            }
+        }
+    }
+    v.on_click(move msg)
+    v.describe_label(if on { "$label, chosen" } else { label })
+}
+
+/// A percentage set by dragging, or with the arrow keys once focused. `send` gets
+/// the new one, and whether the change is over.
+pub fn ui_slider(mut v: ui.View<UiMsg>, key: str, label: str, percent: u32, t: UiTheme, send: |u32, bool| -> UiMsg) {
+    let width = t.control() - UI_M - UI_PERCENT_W
+    let travel = width - UI_SLIDER_THUMB
+    let at = travel * percent.to_f32() / 100.0
+    let less = percent.saturating_sub(5)
+    let more = std.num.min<u32>(percent + 5, 100)
+    v.row(key, ui.Box { w: .Hug, gap: UI_M, align: .Center }) { mut v =>
+        v.stack("slider", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: UI_CONTROL } }) { mut v =>
+            let touch = ui_touch(mut v, "action", t)
+            let clear = v.style(ui.Style { bg: .Some(ui_clear()), pad: ui.Insets.all(0.0) })
+            v.button_box("action", "", .Fill, .Fill, clear, send(more, true))
+            v.describe_label(label)
+            v.describe_u64(0u8, percent.to_u64())
+            v.on_drag { ev =>
+                if ev.kind is .Cancel {
+                    .None
+                } else {
+                    let part = (ev.x - ev.rect.x - UI_SLIDER_THUMB / 2.0) / travel
+                    let next = 5 * std.f32.round(std.num.min<f32>(std.num.max<f32>(part, 0.0), 1.0) * 20.0).to_u32()
+                    let done = ev.kind is .End
+                    if next == percent && !done { .None } else { .Some(send(next, done)) }
+                }
+            }
+            v.on_key(.Left, ui.Mods {}, send(less, true))
+            v.on_key(.Down, ui.Mods {}, send(less, true))
+            v.on_key(.Right, ui.Mods {}, send(more, true))
+            v.on_key(.Up, ui.Mods {}, send(more, true))
+            v.row("track", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                ui_box(mut v, "filled", .Fixed { pt: at + UI_SLIDER_THUMB / 2.0 }, .Fixed { pt: 4.0 }, t.accent, 2.0)
+                ui_box(mut v, "rest", .Fill, .Fixed { pt: 4.0 }, t.track, 2.0)
+            }
+            v.row("place", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: at, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let thumb = v.style(ui.Style { bg: .Some(ui_hex(0xffffff)), corners: .Circle, border_w: 1.0, border: .Some(t.border), shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.25, scale: 1.0 + 0.06 * touch.lit + 0.1 * touch.held })
+                v.rect("thumb", ui.Box { style: thumb, w: .Fixed { pt: UI_SLIDER_THUMB }, h: .Fixed { pt: UI_SLIDER_THUMB } })
+            }
+        }
+        // Set to the right, so that the sign stays put as the digits change.
+        let figure = v.style(ui.Style { font: ui_body(), color: .Some(t.text), text_align: .Some(.Right) })
+        v.text_box("percent", "$percent%", .Fixed { pt: UI_PERCENT_W }, .Hug, figure)
+    }
+}

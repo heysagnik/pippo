@@ -1,0 +1,162 @@
+namespace pippo
+
+// Colours, type and measures.
+
+pub const UI_FACE_REGULAR: u8 = 16u8
+pub const UI_FACE_MEDIUM: u8 = 17u8
+
+/// Every gap and inset is one of these.
+pub const UI_XS: f32 = 4.0
+pub const UI_S: f32 = 8.0
+pub const UI_M: f32 = 12.0
+pub const UI_L: f32 = 16.0
+pub const UI_XL: f32 = 24.0
+/// Corners: cards and dialogs; choices; controls and menus.
+pub const UI_R_CARD: f32 = 16.0
+pub const UI_R_OPTION: f32 = 12.0
+pub const UI_R: f32 = 10.0
+/// Buttons, fields and selects are all this tall.
+pub const UI_CONTROL: f32 = 28.0
+/// The space over and under a row's copy.
+pub const UI_ROW_PAD: f32 = 12.0
+
+pub struct UiTheme {
+    /// Surfaces: the window, cards and what floats over it, and controls at rest,
+    /// pointed at and held.
+    pub base: ui.Color
+    pub raised: ui.Color
+    pub field: ui.Color
+    pub lit: ui.Color
+    pub down: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub faint: ui.Color
+    pub line: ui.Color
+    pub border: ui.Color
+    /// The voice, and what is chosen.
+    pub accent: ui.Color
+    pub success: ui.Color
+    pub danger: ui.Color
+    pub track: ui.Color
+    pub scrim: ui.Color
+    /// Keycaps: the side under the face, the face, and the face while pressed.
+    pub cap_side: ui.Color
+    pub cap: ui.Color
+    pub cap_down: ui.Color
+    pub place: UiPlace
+}
+
+/// What a control needs to know of the window around it.
+@derive(Copy)
+pub struct UiPlace {
+    /// The control the pointer holds down.
+    pub held: ui.Id
+    /// Menus open above their selects, and are at most this tall.
+    pub menu_up: bool
+    pub menu_h: f32
+    pub width: f32
+    pub height: f32
+}
+
+/// Below this width the sidebar shows only icons.
+priv const UI_NARROW: f32 = 680.0
+/// Settings stay this wide in a wider window, and dialogs this.
+pub const UI_COLUMN: f32 = 640.0
+priv const UI_SHEET: f32 = 560.0
+
+pub fn UiTheme.narrow(t: UiTheme) -> bool { t.place.width < UI_NARROW }
+
+pub fn UiTheme.sidebar(t: UiTheme) -> f32 { if t.narrow() { 48.0 } else { 208.0 } }
+
+/// The space inside the page and dialogs.
+pub fn UiTheme.pad(t: UiTheme) -> f32 { if t.narrow() { UI_L } else { UI_XL } }
+
+/// The space at the sides of a card's rows.
+pub fn UiTheme.card_pad(t: UiTheme) -> f32 { if t.narrow() { UI_M } else { UI_L } }
+
+/// A dialog's width.
+pub fn UiTheme.sheet(t: UiTheme) -> f32 { std.num.min<f32>(UI_SHEET, t.place.width - 2.0 * UI_L) }
+
+/// The width of sliders and menus, and the most a value shown takes.
+pub fn UiTheme.control(t: UiTheme) -> f32 { if t.narrow() { 164.0 } else { 216.0 } }
+
+priv fn ui_hex(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+pub fn ui_clear() -> ui.Color { ui.Color.from_rgb(0, 0.0) }
+
+/// The window's colour, which the title bar takes too.
+pub fn ui_base(dark: bool) -> u32 { if dark { 0x171717 } else { 0xf7f7f8 } }
+
+/// The renderer blends translucency in linear light, so translucent borders and
+/// fills are written here as the opaque colours they make in sRGB.
+pub fn ui_theme(dark: bool, place: UiPlace) -> UiTheme {
+    if dark {
+        UiTheme {
+            base: ui_hex(ui_base(true)), raised: ui_hex(0x222223), field: ui_hex(0x2c2c2e), lit: ui_hex(0x343436), down: ui_hex(0x3f3f42),
+            text: ui_hex(0xededed), muted: ui_hex(0xa6a6aa), faint: ui_hex(0x97979c), line: ui_hex(0x303032), border: ui_hex(0x424245),
+            accent: ui_hex(0x3d63f5), success: ui_hex(0x4cc38a), danger: ui_hex(0xf17471),
+            track: ui_hex(0x4c4c50), scrim: ui.Color.from_rgb(0x000000, 0.6),
+            cap_side: ui_hex(0x57575c), cap: ui_hex(0x39393c), cap_down: ui_hex(0x2f2f32), place,
+        }
+    } else {
+        UiTheme {
+            base: ui_hex(ui_base(false)), raised: ui_hex(0xffffff), field: ui_hex(0xededef), lit: ui_hex(0xe6e6e8), down: ui_hex(0xdadadd),
+            text: ui_hex(0x171717), muted: ui_hex(0x56565b), faint: ui_hex(0x67676c), line: ui_hex(0xe8e8ea), border: ui_hex(0xd6d6da),
+            accent: ui_hex(0x184af0), success: ui_hex(0x16a34a), danger: ui_hex(0xb82d35),
+            track: ui_hex(0xc6c6cb), scrim: ui.Color.from_rgb(0x000000, 0.4),
+            cap_side: ui_hex(0xb9b9be), cap: ui_hex(0xfdfdfd), cap_down: ui_hex(0xeeeeef), place,
+        }
+    }
+}
+
+pub fn ui_font(size: f32, face: u8, line: f32) -> ui.Font {
+    ui.Font { size_pt: size, face, explicit_face: true, line_height: line }
+}
+
+/// Body text of the interface: 13 pt on a 20 pt line.
+pub fn ui_body() -> ui.Font { ui_font(13.0, UI_FACE_REGULAR, 20.0) }
+
+/// The line of body text that may wrap.
+pub const UI_PROSE_LINE: f32 = 18.0
+
+pub fn ui_prose() -> ui.Font { ui_font(13.0, UI_FACE_REGULAR, UI_PROSE_LINE) }
+
+pub fn ui_strong() -> ui.Font { ui_font(13.0, UI_FACE_MEDIUM, 20.0) }
+
+pub fn ui_small() -> ui.Font { ui_font(12.0, UI_FACE_REGULAR, 16.0) }
+
+pub fn ui_display() -> ui.Font { ui_font(18.0, UI_FACE_MEDIUM, 24.0) }
+
+pub fn ui_text(mut v: ui.View<UiMsg>, key: str, text: str, w: ui.Sizing, font: ui.Font, color: ui.Color) {
+    let style = v.style(ui.Style { font, color: .Some(color) })
+    v.text_box(key, text, w, .Hug, style)
+}
+
+/// Text cut with an ellipsis to fit `width` points on one line.
+pub fn ui_fit(mut v: ui.View<UiMsg>, text: str, font: ui.Font, width: f32) -> str {
+    let line = text.replace("\n", " ")
+    if v.measure_text(line, font) <= width {
+        return line
+    }
+    let end = line.floor_char_boundary(std.num.min<u64>(line.len(), 160))
+    loop {
+        let cut = "${line[0..end].trim()}…"
+        if end == 0 || v.measure_text(cut, font) <= width {
+            return cut
+        }
+        end = line.floor_char_boundary(end - 1)
+    }
+}
+
+pub fn ui_box(mut v: ui.View<UiMsg>, key: str, w: ui.Sizing, h: ui.Sizing, color: ui.Color, radius: f32) {
+    let style = v.style(ui.Style { bg: .Some(color), radius })
+    v.rect(key, ui.Box { style, w, h })
+}
+
+pub fn ui_hline(mut v: ui.View<UiMsg>, key: str, color: ui.Color) {
+    ui_box(mut v, key, .Fill, .Fixed { pt: 1.0 }, color, 0.0)
+}
+
+pub fn ui_space(mut v: ui.View<UiMsg>, key: str, w: ui.Sizing, h: ui.Sizing) {
+    v.spacer(key, w, h)
+}

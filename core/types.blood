@@ -1,0 +1,29 @@
+namespace pippo
+
+/// A raw keyboard event, as the Windows hook reports it. Times are milliseconds.
+@derive(Copy, Eq, Show)
+pub struct KeyEvent {
+    pub vk: u32
+    pub scan: u32
+    pub down: bool
+    pub injected_by_us: bool
+    pub at_ms: u64
+}
+
+/// What was said, in which language, and the name of its kept recording if any.
+@derive(Eq, Show)
+pub struct Heard {
+    pub text: str
+    pub language: str = ""
+    pub clip: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum HotkeyAction {
+    None
+    Start
+    Finish
+    Cancel
+    /// Paste the last dictation again; also cancels a recording these keys began.
+    PasteLast
+}

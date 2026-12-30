@@ -1,0 +1,74 @@
+namespace pippo
+
+// Downloading a speech model: fetch, check, unpack, and only then give the file
+// its real name.
+
+/// More than any unpacked model needs.
+priv const FETCH_MAX_BYTES: u64 = 268435456
+
+@derive(Copy, Eq, Show)
+pub enum FetchResult {
+    Done
+    Cancelled
+    Offline
+    /// The download was not the expected file.
+    Damaged
+    /// The file could not be written.
+    Unsaved
+}
+
+/// Checks the gzipped model in `packed` and unpacks it to `path`.
+pub fn fetch_install(packed: [u8], sha256: str, path: str) -> FetchResult needs { std.sys.Fs } {
+    let wanted = std.bytes.Bytes.new()
+    let _ = wanted.push_hex_decoded(sha256) ?? 0
+    let found = std.crypto.sha256(packed)
+    if wanted.view_of() != found[..] {
+        return .Damaged
+    }
+    try {
+        let model = std.compress.gzip.decompress(packed, FETCH_MAX_BYTES)?
+        std.sys.Fs.write_atomic(path, model.view_of())?
+        .Done
+    } catch {
+        std.sys.IoError { .. } => .Unsaved,
+        _ => .Damaged,
+    }
+}
+
+priv fn fetch_one(folder: str, order: SpeechFile) -> FetchResult needs { NativeHost, std.sys.Fs } {
+    let path = speech_file_path(folder, order.name)
+    let packed = "$path.gz"
+    let made = try { std.sys.Fs.make_dir_all("$folder/models")? }
+    if made is .Err(_) {
+        return .Unsaved
+    }
+    let code = provide { std.mem.Arena } {
+        try {
+            NativeHost.download(std.ffi.CStr.from_str("$SPEECH_SOURCE/${order.name}.gz")?, std.ffi.CStr.from_str(packed)?)
+        } catch {
+            std.Malformed { .. } => 1,
+        }
+    }
+    let result: FetchResult = match code {
+        0 => try {
+            let bytes = std.sys.Fs.read(packed)?
+            fetch_install(bytes.view_of(), order.sha256, path)
+        } catch {
+            std.sys.IoError { .. } => .Unsaved,
+        },
+        2 => .Cancelled,
+        3 => .Unsaved,
+        _ => .Offline,
+    }
+    let _ = try std.sys.Fs.remove(packed)
+    result
+}
+
+/// The download thread: fetches models in order until `orders` closes.
+pub fn fetch_worker(folder: str, orders: std.sync.Channel<SpeechFile>, events: std.sync.Channel<UiMsg>) needs { NativeHost, std.sys.Fs } {
+    loop {
+        let next = try orders.recv()
+        let .Ok(order) = move next else { break }
+        let _ = events.try_send(.Fetched(fetch_one(folder, order)))
+    }
+}

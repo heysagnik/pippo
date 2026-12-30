@@ -1,0 +1,118 @@
+namespace pippo
+
+/// Mirrors `PippoKey` in platform/native/host.h.
+@repr(C) @derive(Copy)
+pub struct RawKey {
+    pub vk: u32
+    pub scan: u32
+    pub down: u32
+    pub ours: u32
+    pub at_ms: u64
+}
+
+/// Bindings to platform/native/host.h, which documents return codes. Poll `next_key` and `mic_read`.
+@target(os: "windows")
+pub shareable extern service NativeHost {
+    fn start() -> i32 = "pippo_host_start"
+    fn stop() = "pippo_host_stop"
+    fn quit_requested() -> u32 = "pippo_host_quit_requested"
+    fn take_open() -> u32 = "pippo_host_take_open"
+    fn raise() = "pippo_host_raise"
+    fn rehook() = "pippo_host_rehook"
+    fn dress_window(rgb: u32, dark: u32) -> u32 = "pippo_host_dress_window"
+    fn dark_mode() -> u32 = "pippo_host_dark_mode"
+    fn take_theme() -> u32 = "pippo_host_take_theme"
+    fn still() -> u32 = "pippo_host_still"
+    fn work_height() -> u32 = "pippo_host_work_height"
+    fn alert(utf8: [u8]) = "pippo_host_alert"
+    fn open(utf8: [u8]) -> u32 = "pippo_host_open"
+    fn exe_dir(mut out: [u8]) -> std.ffi.CSize = "pippo_host_exe_dir"
+    fn now_ms() -> u64 = "pippo_host_now_ms"
+    fn trim() = "pippo_host_trim"
+
+    fn next_key(mut out: RawKey) -> u32 = "pippo_host_next_key"
+    fn keys_dropped() -> u32 = "pippo_host_keys_dropped"
+    fn mouse_presses() -> u32 = "pippo_host_mouse_presses"
+    fn other_presses() -> u32 = "pippo_host_other_presses"
+    fn arm_mask(vk: u32) = "pippo_host_arm_mask"
+    fn key_down(vk: u32) -> u32 = "pippo_host_key_down"
+    fn bind(slot: u32, vk: u32, modifiers: u32) = "pippo_host_bind"
+    fn take_escape(on: u32) = "pippo_host_take_escape"
+    fn capture(on: u32) = "pippo_host_capture"
+    fn modifiers_held() -> u32 = "pippo_host_modifiers_held"
+    fn send_paste() -> i32 = "pippo_host_send_paste"
+
+    fn foreground() -> u64 = "pippo_host_foreground"
+    fn window_class(hwnd: u64, mut out: [u8]) -> std.ffi.CSize = "pippo_host_window_class"
+    fn process_name(hwnd: u64, mut out: [u8]) -> std.ffi.CSize = "pippo_host_process_name"
+    fn window_elevated(hwnd: u64) -> u32 = "pippo_host_window_elevated"
+    fn focus_window(hwnd: u64) -> u32 = "pippo_host_focus_window"
+
+    fn field_look(hwnd: u64) = "pippo_host_field_look"
+    fn field_caret(reach: u32) = "pippo_host_field_caret"
+    fn field_drop() = "pippo_host_field_drop"
+    fn field_take(mut out: [u8], mut before: std.ffi.CSize, mut selected: std.ffi.CSize) -> u32 = "pippo_host_field_take"
+    fn key_char(vk: u32, scan: u32, shift: u32) -> u32 = "pippo_host_key_char"
+
+    fn clipboard_seq() -> u32 = "pippo_host_clipboard_seq"
+    fn clipboard_snapshot() -> i32 = "pippo_host_clipboard_snapshot"
+    fn clipboard_set(utf8: [u8]) -> u32 = "pippo_host_clipboard_set"
+    fn clipboard_restore(expected_seq: u32) -> i32 = "pippo_host_clipboard_restore"
+
+    fn download(url: std.ffi.CStr, path: std.ffi.CStr) -> i32 = "pippo_host_download"
+    fn download_begin() = "pippo_host_download_begin"
+    fn download_cancel() = "pippo_host_download_cancel"
+    fn download_received() -> u64 = "pippo_host_download_received"
+
+    fn update_download(url: std.ffi.CStr, path: std.ffi.CStr) -> i32 = "pippo_host_update_download"
+    fn update_begin() = "pippo_host_update_begin"
+    fn update_cancel() = "pippo_host_update_cancel"
+    fn update_received() -> u64 = "pippo_host_update_received"
+    fn update_request() = "pippo_host_update_request"
+    fn update_apply(staged: std.ffi.CStr) -> i32 = "pippo_host_update_apply"
+    fn update_confirm() = "pippo_host_update_confirm"
+
+    fn audio_start(file: std.ffi.CStr) = "pippo_host_audio_start"
+    fn audio_stop() = "pippo_host_audio_stop"
+    fn sound(kind: u32, ending: u32, percent: u32) = "pippo_host_sound"
+    fn quiet(mode: u32, percent: u32) = "pippo_host_quiet"
+
+    fn login_get() -> u32 = "pippo_host_login_get"
+    fn login_set(on: u32) -> u32 = "pippo_host_login_set"
+    fn at_login() -> u32 = "pippo_host_at_login"
+    fn show_listening(on: u32) = "pippo_host_show_listening"
+    fn take_listen() -> u32 = "pippo_host_take_listen"
+
+    fn mics(mut out: [u8]) -> std.ffi.CSize = "pippo_host_mics"
+    fn mic_choose(id: std.ffi.CStr, avoid_bluetooth: u32) = "pippo_host_mic_choose"
+    fn mic_keep(why: u32) = "pippo_host_mic_keep"
+    fn mic_level() -> f32 = "pippo_host_mic_level"
+    fn mic_open() -> i32 = "pippo_host_mic_open"
+    fn mic_close() = "pippo_host_mic_close"
+    fn mic_state() -> i32 = "pippo_host_mic_state"
+    fn mic_read(mut out: [f32], mut end_ms: u64) -> std.ffi.CSize = "pippo_host_mic_read"
+}
+
+/// Which sound the host plays.
+pub fn host_sound(kind: SoundKind) -> u32 {
+    match kind {
+        .Chime => 0,
+        .Wood => 1,
+        .Drop => 2,
+        .Tick => 3,
+    }
+}
+
+pub fn poll_key() -> Option<KeyEvent> needs { NativeHost } {
+    let raw = RawKey { vk: 0, scan: 0, down: 0, ours: 0, at_ms: 0 }
+    if NativeHost.next_key(mut raw) == 0 {
+        return .None
+    }
+    .Some(KeyEvent {
+        vk: raw.vk,
+        scan: raw.scan,
+        down: raw.down != 0,
+        injected_by_us: raw.ours != 0,
+        at_ms: raw.at_ms,
+    })
+}

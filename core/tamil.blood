@@ -1,0 +1,14 @@
+namespace pippo
+
+// Tamil to Latin letters, spelled the way Tanglish is typed in chat.
+
+priv const TAMIL_WORDS: str = " நான்=naan நீ=nee என்ன=enna எப்படி=epdi இருக்கீங்க=irukeenga இருக்கு=irukku இல்லை=illa இல்ல=illa ஆமா=aama ரொம்ப=romba நன்றி=nandri வணக்கம்=vanakkam சாப்பிட்டீங்களா=saptingala தமிழ்=tamil சென்னை=Chennai "
+
+priv const TAMIL_LOANS: str = " ஆபீஸ்=office ஆஃபீஸ்=office ஆபிஸ்=office ஆபீசு=office மீட்டிங்=meeting கால்=call மெசேஜ்=message ஈமெயில்=email மெயில்=mail போன்=phone ஃபோன்=phone மொபைல்=mobile லேப்டாப்=laptop கம்ப்யூட்டர்=computer டைம்=time ப்ளீஸ்=please பிளீஸ்=please சாரி=sorry தேங்க்ஸ்=thanks ஓகே=okay ஹலோ=hello ஹாய்=hi பாய்=bye ப்ராஜெக்ட்=project ரிப்போர்ட்=report ஃபைல்=file பைல்=file லிங்க்=link குரூப்=group டீம்=team மேனேஜர்=manager ஸ்கூல்=school காலேஜ்=college கிளாஸ்=class டாக்டர்=doctor ட்ரெயின்=train பஸ்=bus டிக்கெட்=ticket ஆன்லைன்=online ஆர்டர்=order பேங்க்=bank அப்டேட்=update வீடியோ=video போட்டோ=photo மூவி=movie பார்ட்டி=party லஞ்ச்=lunch டின்னர்=dinner பிளான்=plan ப்ளான்=plan கேன்சல்=cancel செக்=check சென்ட்=send ஃப்ரீ=free பிஸி=busy லேட்=late சார்=sir "
+
+priv const TAMIL_ENDINGS: str = "ுக்கு=ku|க்கு=ku|ிலிருந்து=la irundhu|ில=la|ுல=la|ில்=il|ல்ல=la|ல=la|ை=ai"
+
+/// `text` with its Tamil words and digits in Latin script.
+pub fn tamil_text(text: str) -> str {
+    drav_text(Drav { base: 0x0B80, words: TAMIL_WORDS.clone(), loans: TAMIL_LOANS.clone(), endings: TAMIL_ENDINGS.clone() }, text)
+}

@@ -1,0 +1,116 @@
+namespace pippo
+
+// The settings file. A bad or missing file means defaults, and a bad one is
+// moved aside before anything is written over it.
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Retention {
+    Off
+    Day
+    Week
+    Month
+    Forever
+}
+
+/// Where the recording indicator shows.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Place {
+    Top
+    Bottom
+    Off
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum SoundKind {
+    Chime
+    Wood
+    Drop
+    Tick
+}
+
+/// The sounds as dictation starts and stops; `volume` is a percentage.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Sounds {
+    pub on: bool = true
+    pub kind: SoundKind = .Chime
+    pub volume: u32 = 50
+}
+
+/// What happens to other apps' audio while dictating.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Others {
+    Nothing
+    Lower
+    Mute
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Settings {
+    pub shortcut: Shortcut = Shortcut {}
+    pub mode: ShortcutMode = .HoldOrDoubleTap
+    pub paste_last: Shortcut = SHORTCUT_PASTE_LAST
+    /// The model and language in use, or while `auto` is on, the ones to fall back to.
+    pub speech: Speech = Speech {}
+    /// Listen for the language of each dictation.
+    pub auto: bool = true
+    pub history: Retention = .Week
+    /// Whether recordings are kept with the history.
+    pub recordings: bool = false
+    pub place: Place = .Bottom
+    /// The chosen microphone's id, or empty for the one Windows uses, and its name.
+    pub microphone: str = ""
+    pub microphone_name: str = ""
+    /// Use another microphone when the one Windows uses is a Bluetooth headset's.
+    pub avoid_bluetooth: bool = true
+    /// Keep the microphone running between dictations.
+    pub mic_ready: bool = false
+    pub sounds: Sounds = Sounds {}
+    pub others: Others = .Nothing
+    /// The percentage of its volume other audio is lowered to.
+    pub lower_to: u32 = 20
+    /// Whether the shortcuts work as soon as pippo opens.
+    pub listen_at_start: bool = true
+    pub output: Processing = Processing {}
+    /// Add to the vocabulary what the user keeps correcting after a paste.
+    pub learn: bool = true
+}
+
+pub fn Settings.load(path: str) -> Settings needs { std.sys.Fs } {
+    let settings = settings_read(path)
+    if !settings.shortcut.refusal().is_empty() {
+        settings.shortcut = Shortcut {}
+    }
+    if !settings.paste_last.refusal().is_empty() || settings.paste_last == settings.shortcut {
+        settings.paste_last = SHORTCUT_PASTE_LAST
+    }
+    if !settings.speech.known() {
+        settings.speech = Speech {}
+    }
+    settings.sounds.volume = std.num.min<u32>(settings.sounds.volume, 100)
+    settings.lower_to = std.num.min<u32>(settings.lower_to, 100)
+    settings
+}
+
+priv fn settings_read(path: str) -> Settings needs { std.sys.Fs } {
+    try {
+        std.json.decode<Settings>(std.sys.Fs.read_text(path)?)?
+    } catch {
+        std.sys.IoError { .. } => Settings {},
+        std.Malformed { .. } => Settings {},
+        std.json.Bad { .. } => Settings {},
+    }
+}
+
+pub fn Settings.save(s: Settings, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bad = std.sys.Fs.exists(path)? && try {
+        let _ = std.json.decode_bytes<Settings>(std.sys.Fs.read(path)?.view_of())?
+        false
+    } catch {
+        std.json.Bad { .. } => true,
+        _ => ?,
+    }
+    if bad {
+        store_back_up(path)?
+    }
+    store_write(path, std.json.encode(s))?
+}

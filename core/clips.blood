@@ -1,0 +1,73 @@
+namespace pippo
+
+// Kept recordings: one WAV file per dictation, 16 kHz mono 16-bit.
+
+priv const CLIP_HEADER: u64 = 44
+
+pub fn clip_path(folder: str, name: str) -> str { "$folder/recordings/$name" }
+
+priv fn clip_put(mut out: Vec<u8>, value: u64, bytes: u64) {
+    for at in 0..bytes {
+        out.push(((value >> (8 * at)) & 0xFF).to_u8())
+    }
+}
+
+pub fn clip_encode(samples: [f32]) -> Vec<u8> {
+    let size = samples.len() * 2
+    let out: Vec<u8> = []
+    out.push_bytes(std.bytes.of_str("RIFF").view_of())
+    clip_put(mut out, size + CLIP_HEADER - 8, 4)
+    out.push_bytes(std.bytes.of_str("WAVEfmt ").view_of())
+    clip_put(mut out, 16, 4)
+    clip_put(mut out, 1, 2)
+    clip_put(mut out, 1, 2)
+    clip_put(mut out, 16000, 4)
+    clip_put(mut out, 32000, 4)
+    clip_put(mut out, 2, 2)
+    clip_put(mut out, 16, 2)
+    out.push_bytes(std.bytes.of_str("data").view_of())
+    clip_put(mut out, size, 4)
+    for sample in samples {
+        let level = std.num.min<f32>(std.num.max<f32>(sample, -1.0), 1.0)
+        clip_put(mut out, (level * 32767.0 + 32768.0).to_u64() ^ 0x8000, 2)
+    }
+    out
+}
+
+/// The samples of a file `clip_encode` made; empty for anything shorter.
+pub fn clip_decode(file: [u8]) -> Vec<f32> {
+    let samples: Vec<f32> = []
+    let at = CLIP_HEADER
+    while at + 2 <= file.len() {
+        let raw = (file[at].to_u32() | (file[at + 1].to_u32() << 8)) ^ 0x8000
+        samples.push((raw.to_f32() - 32768.0) / 32767.0)
+        at += 2
+    }
+    samples
+}
+
+/// Saves a clip and returns its name; empty when it could not be saved.
+pub fn clip_save(folder: str, samples: [f32]) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let name = "${std.time.wall_ns() / 1000000}.wav"
+    try {
+        std.sys.Fs.make_dir_all("$folder/recordings")?
+        let file = clip_encode(samples)
+        std.sys.Fs.write_atomic(clip_path(folder, name), file.view_of())?
+        name
+    } catch {
+        std.sys.IoError { .. } => "",
+    }
+}
+
+pub fn clip_load(folder: str, name: str) -> Vec<f32> needs { std.sys.Fs } {
+    try {
+        let file = std.sys.Fs.read(clip_path(folder, name))?
+        clip_decode(file.view_of())
+    } catch {
+        std.sys.IoError { .. } => [],
+    }
+}
+
+pub fn clip_delete(folder: str, name: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove(clip_path(folder, name))
+}

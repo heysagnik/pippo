@@ -1,0 +1,13 @@
+namespace pippo
+
+test "a clip survives being kept" {
+    let samples: Vec<f32> = [0.0, 0.5, -0.5, 1.0, -1.0, 3.0]
+    let file = clip_encode(samples.view_of())
+    assert file.len() == 56
+    let back = clip_decode(file.view_of())
+    assert back.len() == 6
+    for at in 0u64..5 {
+        assert std.num.max<f32>(back[at] - samples[at], samples[at] - back[at]) < 0.0001
+    }
+    assert back[5] == 1.0
+}

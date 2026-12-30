@@ -1,0 +1,116 @@
+namespace pippo
+
+// Everything the loop asks of the world, and what it gets back.
+
+/// Audio to transcribe: 16 kHz mono.
+pub struct AsrJob {
+    pub job: u64
+    pub audio: Vec<f32>
+}
+
+/// The recognizer's answer. `ok` is false when it failed; empty text with
+/// `ok` means no speech.
+pub struct AsrDone {
+    pub job: u64
+    pub ok: bool
+    pub heard: Heard
+}
+
+/// Everything the loop asks of the world: the host and the recognizer, reached only
+/// through one `io` function so that a test can stand in for both.
+pub enum DeskCall {
+    Now
+    Rehook
+    NextKey
+    KeysDropped
+    MousePresses
+    /// Presses of the other mouse buttons.
+    OtherPresses
+    ArmMask { vk: u32 }
+    KeyDown { vk: u32 }
+    /// Keep a shortcut's key from the focused app.
+    Bind { slot: ShortcutSlot, shortcut: Shortcut }
+    /// Keep Escape from the focused app.
+    TakeEscape { on: bool }
+    /// Keep every key from the focused app while a shortcut is recorded.
+    Capture { on: bool }
+    Recorded { slot: ShortcutSlot, step: RecorderStep }
+    /// Whether a modifier that would change the paste chord is down.
+    ModifiersHeld
+    SendPaste
+    Foreground
+    Window { hwnd: u64 }
+    WindowElevated { hwnd: u64 }
+    FocusWindow { hwnd: u64 }
+    ClipboardSeq
+    ClipboardSnapshot
+    ClipboardSet { text: str }
+    ClipboardRestore { expected_seq: u32 }
+    /// The sound as dictation starts, or as it ends.
+    Sound { sounds: Sounds, ending: bool }
+    /// What to do to other apps' audio; `Nothing` puts it back.
+    Quiet { others: Others, percent: u32 }
+    /// Whether the shortcuts work now.
+    Listening { on: bool }
+    MicOpen
+    MicClose
+    MicFailed
+    MicRead
+    Submit { job: AsrJob }
+    Poll
+    /// Remember the focused control of this window, unless it is a password field.
+    FieldLook { hwnd: u64 }
+    /// Its selection, with up to `reach` characters on each side.
+    FieldCaret { reach: u64 }
+    FieldDrop
+    /// The answer to the last of those two.
+    FieldTake
+    /// The character a key types; 0 for none.
+    KeyChar { vk: u32, scan: u32, shift: bool }
+    /// What the user changed in a pasted text.
+    Corrected { corrections: Vec<Correction> }
+    /// Text that was pasted, or left on the clipboard for the user.
+    Delivered { heard: Heard, hwnd: u64 }
+}
+
+/// What the recording overlay shows.
+@derive(Copy, Eq, Show)
+pub enum Overlay {
+    Hidden
+    Listening
+    Transcribing
+}
+
+pub enum DeskReply {
+    Unit
+    Flag(bool)
+    Num(u64)
+    Key(Option<KeyEvent>)
+    Audio { samples: Vec<f32>, end_ms: u64 }
+    Done(Option<AsrDone>)
+    Window(PasteWindow)
+    Field(FieldState)
+}
+
+/// How far a question about the control is; `Caret` hands its text out once.
+pub enum FieldState {
+    Busy
+    /// Not a password field.
+    Clear
+    Caret { before: str, selected: str, after: str }
+    /// The same control, which does not say where its cursor is.
+    NoCaret
+    /// A password field, another control, or one that cannot be told.
+    Gone
+}
+priv fn app_num(io: DeskCall -> DeskReply, call: DeskCall) -> u64 {
+    match io(call) { .Num(n) => n, _ => 0 }
+}
+
+priv fn app_flag(io: DeskCall -> DeskReply, call: DeskCall) -> bool {
+    match io(call) { .Flag(f) => f, _ => false }
+}
+
+priv fn app_do(io: DeskCall -> DeskReply, call: DeskCall) {
+    let _ = io(call)
+}

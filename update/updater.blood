@@ -1,0 +1,154 @@
+namespace pippo
+
+// The update thread: asks GitHub for the latest release when told to, and stages
+// its files, checked, for the restart that installs them.
+
+pub enum UpdateOrder {
+    Check
+    Download(Update)
+}
+
+@derive(Copy, Eq, Show)
+pub enum UpdateError {
+    Offline
+    /// The release is not one this program can install.
+    Invalid
+    /// A download did not have the release's hash.
+    Damaged
+    /// A file could not be written.
+    Unsaved
+    Cancelled
+}
+
+@derive(Eq, Show)
+pub enum UpdateState {
+    Checking
+    UpToDate
+    NoReleases
+    Available(Update)
+    Downloading { bytes: u64 }
+    /// Staged; `NativeHost.update_request` and quitting installs it.
+    Ready
+    Failed(UpdateError)
+}
+
+/// Where a downloaded update waits for the restart.
+pub fn update_staged(folder: str) -> str { "$folder\\update\\ready" }
+
+priv fn update_code(code: i32) -> UpdateError {
+    match code {
+        2 => .Cancelled,
+        3 => .Unsaved,
+        _ => .Offline,
+    }
+}
+
+/// `fetch` saves a URL to a path and returns a `pippo_host_download` code.
+pub fn update_check(folder: str, fetch: (str, str) -> i32) -> UpdateState needs { std.sys.Fs } {
+    let reply = "$folder\\update\\latest.json"
+    try {
+        std.sys.Fs.make_dir_all("$folder\\update")?
+        let code = fetch(UPDATE_LATEST, reply)
+        if code == 4 {
+            return .NoReleases
+        }
+        if code != 0 {
+            return .Failed(update_code(code))
+        }
+        let text = std.sys.Fs.read_text(reply)?
+        std.sys.Fs.remove(reply)?
+        let .Some(update) = release_parse(text) else { return .Failed(.Invalid) }
+        if version_newer(update.version, APP_VERSION) { .Available(update) } else { .UpToDate }
+    } catch {
+        std.sys.IoError { .. } => .Failed(.Unsaved),
+        std.Malformed { .. } => .Failed(.Invalid),
+    }
+}
+
+priv fn update_url(update: Update, name: str) -> Option<str> {
+    for asset in update.assets {
+        if asset.name == name {
+            return .Some(asset.browser_download_url.clone())
+        }
+    }
+    .None
+}
+
+priv fn update_clear(staged: str) needs { std.sys.Fs } {
+    let .Ok(entries) = try std.sys.Fs.list(staged) else { return }
+    for entry in entries {
+        let _ = try std.sys.Fs.remove("$staged\\${entry.name}")
+    }
+}
+
+priv fn update_fill(folder: str, update: Update, fetch: (str, str) -> i32) -> UpdateState needs { std.sys.Fs } {
+    let staged = update_staged(folder)
+    let list = "$folder\\update\\$UPDATE_SUMS"
+    try {
+        std.sys.Fs.make_dir_all(staged)?
+        update_clear(staged)
+        let .Some(sums_url) = update_url(update, UPDATE_SUMS) else { return .Failed(.Invalid) }
+        let code = fetch(sums_url, list)
+        if code != 0 {
+            return .Failed(update_code(code))
+        }
+        let text = std.sys.Fs.read_text(list)?
+        std.sys.Fs.remove(list)?
+        let .Some(sums) = sums_parse(text) else { return .Failed(.Invalid) }
+        for sum in sums {
+            let .Some(url) = update_url(update, sum.name) else { return .Failed(.Invalid) }
+            let path = "$staged\\${sum.name}"
+            let got = fetch(url, path)
+            if got != 0 {
+                return .Failed(update_code(got))
+            }
+            let bytes = std.sys.Fs.read(path)?
+            if !update_verify(bytes.view_of(), sum.sha256) {
+                return .Failed(.Damaged)
+            }
+        }
+        .Ready
+    } catch {
+        std.sys.IoError { .. } => .Failed(.Unsaved),
+        std.Malformed { .. } => .Failed(.Invalid),
+    }
+}
+
+/// Stages every file of `update`, or none of them.
+pub fn update_download(folder: str, update: Update, fetch: (str, str) -> i32) -> UpdateState needs { std.sys.Fs } {
+    let state = update_fill(folder, update, fetch)
+    if state != .Ready {
+        update_clear(update_staged(folder))
+    }
+    state
+}
+
+priv fn update_fetch(url: str, path: str) -> i32 needs { NativeHost } {
+    provide { std.mem.Arena } {
+        try {
+            NativeHost.update_download(std.ffi.CStr.from_str(url)?, std.ffi.CStr.from_str(path)?)
+        } catch {
+            std.Malformed { .. } => 1,
+        }
+    }
+}
+
+/// Serves `orders` until it closes. Call `NativeHost.update_begin` before sending
+/// one; `NativeHost.update_cancel` stops it.
+pub fn update_worker(folder: str, orders: std.sync.Channel<UpdateOrder>, states: std.sync.Channel<UpdateState>) needs { NativeHost, std.sys.Fs } {
+    loop {
+        let next = try orders.recv()
+        let .Ok(order) = move next else { break }
+        let state = match move order {
+            .Check => {
+                let _ = states.try_send(.Checking)
+                update_check(folder, { url, path => update_fetch(url, path) })
+            },
+            .Download(update) => {
+                let _ = states.try_send(.Downloading { bytes: update.bytes })
+                update_download(folder, update, { url, path => update_fetch(url, path) })
+            },
+        }
+        let _ = states.try_send(move state)
+    }
+}

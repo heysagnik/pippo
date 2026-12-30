@@ -1,0 +1,374 @@
+namespace pippo
+
+// Learning from corrections: which small spelling fixes the user made to a
+// pasted text, and which of them go into the vocabulary. Only the fixed words
+// are ever kept, and a fix seen once is kept as a number.
+
+@derive(Eq, Show, std.Json)
+pub struct Correction {
+    pub heard: str
+    pub written: str
+}
+
+/// The longest phrase a correction may be, in words.
+priv const LEARN_PHRASE: u64 = 3
+/// Changes spread over more words than this are not looked at.
+priv const LEARN_SPAN: u64 = 300
+/// Fixes seen once that are remembered.
+priv const LEARN_SEEN: u64 = 500
+
+/// Everyday words, which are never replaced or taught: the slip was in the
+/// speaking or the grammar, and a rule would change them everywhere.
+priv const LEARN_COMMON: str = " a about after again all also am an and any are as at back be because been before being best better big but by call came can cannot code come could day did do does done down each even every few find first for from get give go going good got great had has have he her here hers him his how i if in into is it its just keep know last left let like line little long look made make man many may me mean might more most much must my need never new next no not now of off ok okay old on once one only open or other our out over own part people please put read really right run said same saw say see seem send set she should show so some something still such sure take tell test than thank thanks that the their them then there these they thing think this those though through time to today tomorrow too two under up us use very want was way we week well went were what when where which while who why will with without work would write yes yet you your yours "
+
+priv fn learn_is_word(c: std.text.Char) -> bool {
+    proc_is_word(c) || c == '+' || c == '#'
+}
+
+/// The words of `text`, without the punctuation around them.
+priv fn learn_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let word = ""
+    let held = ""
+    for c in text.chars() {
+        if std.text.is_whitespace(c) {
+            if !word.is_empty() {
+                words.push(word.clone())
+            }
+            word = ""
+            held = ""
+        } else if learn_is_word(c) {
+            word.push(held)
+            held = ""
+            std.text.push_char(mut word, c)
+        } else if !word.is_empty() {
+            std.text.push_char(mut held, c)
+        }
+    }
+    if !word.is_empty() {
+        words.push(word)
+    }
+    words
+}
+
+priv fn learn_lower(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        std.text.push_char(mut out, std.text.lower_char(c))
+    }
+    out
+}
+
+/// Whether two words or phrases differ at most in case.
+pub fn learn_same(a: str, b: str) -> bool { learn_lower(a) == learn_lower(b) }
+
+/// Words `from..to` of the old text became `written`.
+priv struct Change {
+    from: u64
+    to: u64
+    written: Vec<str>
+}
+
+/// What differs between two word lists, in order.
+priv fn learn_changes(old: Vec<str>, new: Vec<str>) -> Vec<Change> {
+    let head: u64 = 0
+    while head < old.len() && head < new.len() && learn_same(old[head], new[head]) {
+        head += 1
+    }
+    let tail: u64 = 0
+    while head + tail < old.len() && head + tail < new.len() && learn_same(old[old.len() - 1 - tail], new[new.len() - 1 - tail]) {
+        tail += 1
+    }
+    let rows = old.len() - head - tail
+    let cols = new.len() - head - tail
+    let changes: Vec<Change> = []
+    if rows > LEARN_SPAN || cols > LEARN_SPAN {
+        return changes
+    }
+    // common[r][c] is the most words that old from r and new from c share.
+    let width = cols + 1
+    let common = Vec.filled<u64>((rows + 1) * width, 0)
+    let r = rows
+    while r > 0 {
+        r -= 1
+        let c = cols
+        while c > 0 {
+            c -= 1
+            common[r * width + c] = if learn_same(old[head + r], new[head + c]) {
+                common[(r + 1) * width + c + 1] + 1
+            } else {
+                std.num.max<u64>(common[(r + 1) * width + c], common[r * width + c + 1])
+            }
+        }
+    }
+    let at: u64 = 0
+    let to: u64 = 0
+    while at < rows || to < cols {
+        if at < rows && to < cols && learn_same(old[head + at], new[head + to]) {
+            at += 1
+            to += 1
+            continue
+        }
+        let from = at
+        let written: Vec<str> = []
+        while (at < rows || to < cols) && !(at < rows && to < cols && learn_same(old[head + at], new[head + to])) {
+            if to == cols || (at < rows && common[(at + 1) * width + to] >= common[at * width + to + 1]) {
+                at += 1
+            } else {
+                written.push(new[head + to].clone())
+                to += 1
+            }
+        }
+        changes.push(Change { from: head + from, to: head + at, written })
+    }
+    changes
+}
+
+/// The spelling fixes that turned `pasted` into `after`.
+pub fn learn_corrections(pasted: str, after: str) -> Vec<Correction> {
+    let old = learn_words(pasted)
+    let changed: u64 = 0
+    let fixes: Vec<Correction> = []
+    for change in learn_changes(old, learn_words(after)) {
+        let size = change.to - change.from
+        changed += size
+        if size == 0 || size > LEARN_PHRASE || change.written.is_empty() || change.written.len() > LEARN_PHRASE {
+            continue
+        }
+        let heard = old.slice(change.from, change.to)
+        if learn_is_fix(heard, change.written) {
+            fixes.push(Correction { heard: learn_lower(std.text.join(heard, " ")), written: std.text.join(change.written, " ") })
+        }
+    }
+    // Most of it changed: a rewrite, not a few fixes.
+    if changed > 2 && changed * 2 > old.len() {
+        return []
+    }
+    fixes
+}
+/// The letters and digits of a phrase, lowercased.
+priv fn learn_letters(words: Vec<str>) -> str {
+    let out = ""
+    for word in words {
+        for c in word.chars() {
+            if learn_is_word(c) {
+                std.text.push_char(mut out, std.text.lower_char(c))
+            }
+        }
+    }
+    out
+}
+
+priv fn learn_all_common(words: Vec<str>) -> bool {
+    for word in words {
+        if !LEARN_COMMON.contains(" ${learn_lower(word)} ") {
+            return false
+        }
+    }
+    true
+}
+
+priv fn learn_is_fix(heard: Vec<str>, written: Vec<str>) -> bool {
+    let joined_heard = learn_letters(heard)
+    let joined_written = learn_letters(written)
+    let a = proc_chars(joined_heard)
+    let b = proc_chars(joined_written)
+    if a.len() < 2 || b.len() < 2 || !learn_has_letter(a) || !learn_has_letter(b) {
+        return false
+    }
+    if heard.len() == written.len() {
+        // Only punctuation changed.
+        let same = true
+        for i in 0u64..heard.len() {
+            same = same && learn_letters([heard[i].clone()]) == learn_letters([written[i].clone()])
+        }
+        if same {
+            return false
+        }
+    }
+    // Words run together or split apart: "open code", "OpenCode".
+    if joined_heard == joined_written {
+        return true
+    }
+    if learn_all_common(heard) || learn_all_common(written) || learn_is_ending(joined_heard, joined_written) || learn_is_ending(joined_written, joined_heard) {
+        return false
+    }
+    let far = learn_distance(a, b)
+    let long = std.num.max<u64>(a.len(), b.len())
+    far * 5 <= long * 2 || (far * 5 <= long * 3 && learn_sound(a) == learn_sound(b))
+}
+
+priv fn learn_has_letter(word: Vec<std.text.Char>) -> bool {
+    for c in word {
+        if std.text.is_alphabetic(c) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether `long` is `short` with a plural or tense ending: grammar, not spelling.
+priv fn learn_is_ending(short: str, long: str) -> bool {
+    let endings: Vec<str> = ["s", "es", "d", "ed", "ing"]
+    for ending in endings {
+        if long == "$short$ending" {
+            return true
+        }
+    }
+    false
+}
+
+/// Letters to add, drop or swap for another to get from `a` to `b`.
+priv fn learn_distance(a: Vec<std.text.Char>, b: Vec<std.text.Char>) -> u64 {
+    let row: Vec<u64> = []
+    for j in 0u64..b.len() + 1 {
+        row.push(j)
+    }
+    for i in 0u64..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0u64..b.len() {
+            let swap = corner + if a[i] == b[j] { 0 } else { 1 }
+            corner = row[j + 1]
+            row[j + 1] = std.num.min<u64>(swap, std.num.min<u64>(row[j], corner) + 1)
+        }
+    }
+    row[b.len()]
+}
+
+/// The consonants of a word as they sound, roughly.
+priv fn learn_sound(word: Vec<std.text.Char>) -> str {
+    let out = ""
+    let last = std.text.Char(' ')
+    for i in 0u64..word.len() {
+        let c = word[i]
+        if c == 'c' || c == 'q' {
+            c = std.text.Char('k')
+        } else if c == 'd' {
+            c = std.text.Char('t')
+        } else if c == 'z' {
+            c = std.text.Char('s')
+        } else if c == 'p' && i + 1 < word.len() && word[i + 1] == 'h' {
+            c = std.text.Char('f')
+        }
+        let silent = i > 0 && (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'y' || c == 'h' || c == 'w')
+        if !silent && c != last {
+            std.text.push_char(mut out, c)
+            last = c
+        }
+    }
+    out
+}
+
+/// A fix as a number, the same every run (FNV-1a).
+@overflow(wrap)
+priv fn learn_key(heard: str, written: str) -> u64 {
+    let key: u64 = 14695981039346656037
+    for c in "${learn_lower(heard)}\n$written".chars() {
+        for shift in 0u64..4 {
+            key = (key ^ ((c.to_u64() >> (shift * 8)) & 255)) * 1099511628211
+        }
+    }
+    key
+}
+
+/// What has been learned, in the data folder beside the vocabulary.
+@derive(std.Json)
+pub struct Learned {
+    priv seen: Vec<u64> = []
+    /// Fixes the user took out of the vocabulary again.
+    priv removed: Vec<u64> = []
+    /// The text of removed fixes, so they can be allowed again.
+    priv dropped: Vec<Correction> = []
+    pub words: Vec<Correction> = []
+}
+
+/// Notes a fix, and says whether it is now to be added: the second time it is
+/// seen, unless the vocabulary has the heard phrase or the user removed the fix.
+pub fn Learned.saw(mut l: Learned, fix: Correction, taken: bool) -> bool {
+    let key = learn_key(fix.heard, fix.written)
+    if taken || l.removed.contains(key) {
+        return false
+    }
+    if !l.seen.contains(key) {
+        l.seen.push(key)
+        if l.seen.len() > LEARN_SEEN {
+            let _ = l.seen.remove(0) ?? 0
+        }
+        return false
+    }
+    l.seen.retain { k => k != key }
+    l.words.push(Correction { heard: fix.heard.clone(), written: fix.written.clone() })
+    true
+}
+
+/// Whether this vocabulary entry was learned.
+pub fn Learned.has(l: Learned, heard: str, written: str) -> bool {
+    for word in l.words {
+        if learn_same(word.heard, heard.trim()) && word.written == written.trim() {
+            return true
+        }
+    }
+    false
+}
+
+/// Notes that the user removed a vocabulary entry; true if it was a learned one,
+/// which is then not learned again.
+pub fn Learned.forget(mut l: Learned, heard: str, written: str) -> bool {
+    if !l.has(heard, written) {
+        return false
+    }
+    l.words.retain { w => !(learn_same(w.heard, heard.trim()) && w.written == written.trim()) }
+    l.removed.push(learn_key(heard.trim(), written.trim()))
+    l.dropped.push(Correction { heard: heard.trim().clone(), written: written.trim().clone() })
+    true
+}
+
+/// Keeps a learned entry as the user's own word.
+pub fn Learned.keep(mut l: Learned, heard: str, written: str) {
+    l.words.retain { w => !(learn_same(w.heard, heard.trim()) && w.written == written.trim()) }
+}
+
+/// Follows an edit of a learned entry, which stays learned.
+pub fn Learned.edit(mut l: Learned, old: Correction, new: Correction) {
+    for word in mut l.words {
+        if learn_same(word.heard, old.heard.trim()) && word.written == old.written.trim() {
+            word = Correction { heard: new.heard.trim().clone(), written: new.written.trim().clone() }
+        }
+    }
+}
+
+/// Removed fixes whose text is known.
+pub fn Learned.blocked(l: Learned) -> Vec<Correction> { l.dropped.clone() }
+
+/// How many removed fixes are known only as numbers.
+pub fn Learned.blocked_unnamed(l: Learned) -> u64 { l.removed.len().saturating_sub(l.dropped.len()) }
+
+/// Lets the removed fix at `at` of `blocked` be learned again.
+pub fn Learned.allow(mut l: Learned, at: u64) {
+    if at >= l.dropped.len() {
+        return
+    }
+    let key = learn_key(l.dropped[at].heard, l.dropped[at].written)
+    l.removed.retain { k => k != key }
+    let _ = try { l.dropped.remove(at)? }
+}
+
+/// Fixes seen once, waiting to be seen again.
+pub fn Learned.pending(l: Learned) -> u64 { l.seen.len() }
+
+pub fn Learned.empty(l: Learned) -> bool { l.seen.is_empty() && l.removed.is_empty() && l.words.is_empty() }
+
+pub fn Learned.load(path: str) -> Learned needs { std.sys.Fs } {
+    try {
+        std.json.decode<Learned>(std.sys.Fs.read_text(path)?)?
+    } catch {
+        std.sys.IoError { .. } => Learned {},
+        std.Malformed { .. } => Learned {},
+        std.json.Bad { .. } => Learned {},
+    }
+}
+
+pub fn Learned.save(l: Learned, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    store_write(path, std.json.encode(l))?
+}

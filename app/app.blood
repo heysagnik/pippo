@@ -1,0 +1,473 @@
+namespace pippo
+
+// The driver loop: poll the host, run the hotkey and dictation rules, hand
+// audio to the recognizer thread and carry out pastes. Nothing here blocks;
+// every wait is a state that a later tick finishes.
+
+pub const APP_RECOVER_MS: u64 = 500
+/// Windows silently drops slow hooks, so reinstall them while idle.
+pub const APP_REHOOK_MS: u64 = 30000
+/// How long to wait for the old window after leaving the shell.
+pub const APP_FOCUS_MS: u64 = 200
+pub const APP_SAMPLES_PER_MS: u64 = 16
+pub const APP_LEAD_MS: u64 = 300
+/// A modifier may be the start of another shortcut, so it is held this long before
+/// a sound is played or other audio changes.
+pub const APP_CUE_MS: u64 = 200
+
+pub struct App {
+    priv hotkey: HotkeyState
+    /// Set while the settings window listens for a new shortcut.
+    priv recorder: Option<Recorder> = .None
+    priv slot: ShortcutSlot = .Dictation
+    /// Whether Escape is kept from the focused app.
+    priv escape: bool = false
+    priv last: str
+    priv dictation: Dictation
+    priv mic_open: bool = false
+    /// Whether the shortcuts work.
+    pub listening: bool
+    priv sounds: Sounds
+    priv others: Others
+    priv lower_to: u32
+    priv started_at: u64 = 0
+    /// The start was sounded, and other audio is as `others` says.
+    priv cued: bool = false
+    priv audio_job: u64 = 0
+    priv audio: Vec<f32>
+    priv return_to: u64 = 0
+    priv front: u64 = 0
+    priv mouse: u64 = 0
+    priv other_presses: u64 = 0
+    priv dropped: u64 = 0
+    /// Changes on typing, clicking and window switches.
+    priv activity: u64 = 0
+    priv recover_at: u64 = 0
+    priv rehook_at: u64 = 0
+
+    priv pastes: Vec<PasteItem>
+    priv stage: PasteStage
+    priv current: Heard = Heard { text: "" }
+    priv current_again: bool = false
+    priv joined: str = ""
+    priv paste_revision: u64 = 0
+    priv before_seq: u32 = 0
+    priv previous: Option<u8> = .None
+    priv restore: PasteRestore<u8>
+    /// Sequence number of our text while its restore is pending.
+    priv our_seq: Option<u32> = .None
+    priv restore_generation: u64 = 0
+    priv restore_at: u64 = 0
+    priv continuation: TextContinuation
+    /// Whether corrections are looked for.
+    priv learn: bool
+    priv watch: Option<Watch> = .None
+}
+
+/// `last` is the dictation that Paste last dictation starts with.
+pub fn App.new(io: DeskCall -> DeskReply, settings: Settings, last: str) -> App {
+    let app = App {
+        listening: settings.listen_at_start, sounds: settings.sounds, others: settings.others, lower_to: settings.lower_to, learn: settings.learn,
+        hotkey: HotkeyState.new(settings.shortcut, settings.mode, settings.paste_last),
+        last: last.clone(),
+        dictation: Dictation.new(),
+        audio: [],
+        pastes: [],
+        stage: .Free,
+        restore: PasteRestore {},
+        continuation: TextContinuation.new(),
+        front: app_num(io, .Foreground),
+        mouse: app_num(io, .MousePresses),
+        dropped: app_num(io, .KeysDropped),
+        other_presses: app_num(io, .OtherPresses),
+        rehook_at: app_num(io, .Now) + APP_REHOOK_MS,
+    }
+    app_bind(io, app)
+    app_do(io, .Listening { on: app.listening })
+    app
+}
+
+pub fn App.tick(mut app: App, io: DeskCall -> DeskReply) {
+    let front = app_num(io, .Foreground)
+    if front != app.front {
+        app.front = front
+        app.activity += 1
+        if app.recorder is .Some(_) {
+            app_recorded(io, mut app, .Cancel)
+        }
+    }
+    // Audio first, so a release in this turn finds the recording started.
+    app_mic(io, mut app)
+    app_mouse(io, mut app)
+    loop {
+        let reply = io(.NextKey)
+        let .Key(found) = move reply else { break }
+        let .Some(event) = found else { break }
+        if event.down && !event.injected_by_us && !key_is_modifier(event.vk) && event.vk != app.hotkey.shortcut.vk && event.vk != app.hotkey.paste_last.vk {
+            app.activity += 1
+        }
+        if app.recorder is .Some(_) {
+            let step = app_recorder_step(mut app, event)
+            app_recorded(io, mut app, step)
+        } else {
+            app_key(io, mut app, event)
+            app_watch_key(io, mut app, event)
+        }
+    }
+    app_recover(io, mut app)
+    if app.hotkey.phase == .Locked && !app.dictation.wanted() {
+        // The microphone went, or the longest recording was reached.
+        app.hotkey.unlock()
+        app_escape(io, mut app)
+    }
+    loop {
+        let reply = io(.Poll)
+        let .Done(found) = move reply else { break }
+        let .Some(result) = move found else { break }
+        if result.ok {
+            app_feed(io, mut app, .TranscriptReady { job: result.job, heard: result.heard.clone() })
+        } else {
+            app_feed(io, mut app, .TranscriptFailed { job: result.job })
+        }
+    }
+    app_feed(io, mut app, .Tick { at_ms: app_num(io, .Now) })
+    app_cues(io, mut app)
+    app_paste(io, mut app)
+    app_watch(io, mut app)
+    app_restore(io, mut app)
+}
+
+@derive(Copy, Eq)
+priv struct AppBinding {
+    shortcut: Shortcut
+    mode: ShortcutMode
+    paste_last: Shortcut
+}
+
+priv fn app_binding(app: App) -> AppBinding {
+    AppBinding { shortcut: app.hotkey.shortcut, mode: app.hotkey.mode, paste_last: app.hotkey.paste_last }
+}
+
+/// Keeps the shortcuts' keys from other apps, while they work.
+priv fn app_bind(io: DeskCall -> DeskReply, app: App) {
+    let none = Shortcut { vk: 0 }
+    app_do(io, .Bind { slot: .Dictation, shortcut: if app.listening { app.hotkey.shortcut } else { none } })
+    app_do(io, .Bind { slot: .PasteLast, shortcut: if app.listening { app.hotkey.paste_last } else { none } })
+}
+
+/// Puts new shortcuts or another mode to work, dropping a recording in progress.
+priv fn app_rebind(io: DeskCall -> DeskReply, mut app: App, binding: AppBinding, held: Vec<u32>) {
+    if app.hotkey.recording() {
+        app_feed(io, mut app, .Hotkey { action: .Cancel, at_ms: app_num(io, .Now) })
+    }
+    app.hotkey = HotkeyState.new(binding.shortcut, binding.mode, binding.paste_last)
+    app.hotkey.wait_for(held)
+    app_bind(io, app)
+    app_escape(io, mut app)
+}
+
+/// Starts listening for a new shortcut for `slot`.
+pub fn App.record(mut app: App, io: DeskCall -> DeskReply, slot: ShortcutSlot) {
+    let now = app_binding(app)
+    app_rebind(io, mut app, now, [])
+    app.slot = slot
+    app_forget(io, mut app)
+    app.recorder = .Some(Recorder.new())
+    app_do(io, .Capture { on: true })
+}
+
+/// Stops listening, with the old shortcut kept.
+pub fn App.rest(mut app: App, io: DeskCall -> DeskReply) {
+    app.recorder = .None
+    app_do(io, .Capture { on: false })
+}
+
+pub fn App.apply(mut app: App, io: DeskCall -> DeskReply, settings: Settings) {
+    let binding = AppBinding { mode: settings.mode, ..app_binding(app) }
+    if binding != app_binding(app) {
+        app_rebind(io, mut app, binding, [])
+    }
+    app.sounds = settings.sounds
+    app.others = settings.others
+    app.lower_to = settings.lower_to
+    app.learn = settings.learn
+    if !app.learn {
+        app_forget(io, mut app)
+    }
+}
+
+/// Makes the shortcuts work, or stop working.
+pub fn App.listen(mut app: App, io: DeskCall -> DeskReply, on: bool) {
+    if on == app.listening {
+        return
+    }
+    app.listening = on
+    let now = app_binding(app)
+    app_rebind(io, mut app, now, [])
+    app_do(io, .Listening { on })
+}
+
+/// Sounds the start and end of a dictation, and quietens other audio between them.
+priv fn app_cues(io: DeskCall -> DeskReply, mut app: App) {
+    let phase = app.dictation.phase_now()
+    if phase != .Pending && phase != .Recording {
+        if app.cued {
+            app.cued = false
+            app_do(io, .Quiet { others: .Nothing, percent: 100 })
+            if phase == .Finishing && app.sounds.on {
+                app_do(io, .Sound { sounds: app.sounds, ending: true })
+            }
+        }
+        return
+    }
+    let vk = app.hotkey.shortcut.vk
+    let sure = app.hotkey.phase == .Locked || !(vk == 0 || key_is_modifier(vk)) || app_num(io, .Now) >= app.started_at + APP_CUE_MS
+    if app.cued || !sure {
+        return
+    }
+    app.cued = true
+    if app.sounds.on {
+        app_do(io, .Sound { sounds: app.sounds, ending: false })
+    }
+    if app.others != .Nothing {
+        app_do(io, .Quiet { others: app.others, percent: app.lower_to })
+    }
+}
+
+/// Hands-free recording ends on Escape, which the app in front should not see.
+priv fn app_escape(io: DeskCall -> DeskReply, mut app: App) {
+    let on = app.hotkey.phase == .Locked
+    if on != app.escape {
+        app.escape = on
+        app_do(io, .TakeEscape { on })
+    }
+}
+
+priv fn app_recorder_step(mut app: App, event: KeyEvent) -> RecorderStep {
+    let .Some(taken) = std.mem.replace(mut app.recorder, .None) else { return .None }
+    let recorder = taken
+    let step = recorder.step(event)
+    app.recorder = .Some(recorder)
+    step
+}
+
+priv fn app_recorded(io: DeskCall -> DeskReply, mut app: App, step: RecorderStep) {
+    if step == .None {
+        return
+    }
+    if step is .Take(shortcut) {
+        let binding = app_binding(app)
+        match app.slot {
+            .Dictation => { binding.shortcut = shortcut },
+            .PasteLast => { binding.paste_last = shortcut },
+        }
+        if binding.shortcut == binding.paste_last {
+            app_do(io, .Recorded { slot: app.slot, step: .Refuse(if app.slot == .Dictation { "That pastes the last dictation" } else { "That starts a dictation" }) })
+            return
+        }
+        // Its keys are still down from being recorded.
+        let held = if app.recorder is .Some(recorder) { recorder.held.clone() } else { [] }
+        app_rebind(io, mut app, binding, held)
+    }
+    if step is .Take(_) || step == .Cancel {
+        app.rest(io)
+    }
+    app_do(io, .Recorded { slot: app.slot, step: step.clone() })
+}
+
+pub fn App.overlay(app: App) -> Overlay {
+    let phase = app.dictation.phase_now()
+    if phase == .Pending || phase == .Recording {
+        .Listening
+    } else if phase == .Finishing || !app.dictation.queue.is_empty() {
+        .Transcribing
+    } else {
+        .Hidden
+    }
+}
+
+pub fn App.shutdown(mut app: App, io: DeskCall -> DeskReply) {
+    app_do(io, .ArmMask { vk: 0 })
+    app_do(io, .TakeEscape { on: false })
+    if app.mic_open {
+        app_do(io, .MicClose)
+        app.mic_open = false
+    }
+    app_do(io, .Quiet { others: .Nothing, percent: 100 })
+    app_forget(io, mut app)
+    if app.our_seq is .Some(_) {
+        app.stage = .Free
+        app.restore_at = 0
+        app_restore(io, mut app)
+    }
+}
+
+priv fn app_seq(io: DeskCall -> DeskReply, call: DeskCall) -> u32 {
+    match io(call) { .Num(n) => n.to_u32(), _ => 0 }
+}
+
+priv fn app_mouse(io: DeskCall -> DeskReply, mut app: App) {
+    let presses = app_num(io, .MousePresses)
+    if presses == app.mouse {
+        return
+    }
+    app.mouse = presses
+    app.activity += 1
+    let other = app_num(io, .OtherPresses)
+    app_watch_click(io, mut app, other != app.other_presses)
+    app.other_presses = other
+    let at_ms = app_num(io, .Now)
+    app_key(io, mut app, KeyEvent { vk: KEY_MOUSE, scan: 0, down: true, injected_by_us: false, at_ms })
+}
+
+priv fn app_key(io: DeskCall -> DeskReply, mut app: App, event: KeyEvent) {
+    if !app.listening {
+        return
+    }
+    let action = hotkey_step(mut app.hotkey, event)
+    app_escape(io, mut app)
+    if action == .Start || (event.down && (action == .Finish || app.hotkey.phase == .Armed)) {
+        app_do(io, .ArmMask { vk: app.hotkey.shortcut.vk })
+    }
+    if action == .Start || action == .PasteLast {
+        app_watch_end(io, mut app)
+    }
+    if action == .Start {
+        app.return_to = app_num(io, .Foreground)
+        app.started_at = event.at_ms
+    } else if action == .Cancel && !key_is_mouse(event.vk) {
+        // A click leaves the mask armed: the release must still not open a menu.
+        app_do(io, .ArmMask { vk: 0 })
+    }
+    if action == .PasteLast {
+        app_do(io, .ArmMask { vk: 0 })
+        app_feed(io, mut app, .Hotkey { action: .Cancel, at_ms: event.at_ms })
+        if !app.last.is_empty() {
+            app.return_to = app_num(io, .Foreground)
+            app.pastes.push(PasteItem { heard: Heard { text: app.last.clone() }, copy_only: false, again: true })
+        }
+    } else if action != .None {
+        app_feed(io, mut app, .Hotkey { action, at_ms: event.at_ms })
+    }
+}
+
+/// Catches releases the hook missed. Runs after the key queue is drained.
+priv fn app_recover(io: DeskCall -> DeskReply, mut app: App) {
+    let now = app_num(io, .Now)
+    let dropped = app_num(io, .KeysDropped)
+    if now < app.recover_at && dropped == app.dropped {
+        return
+    }
+    app.recover_at = now + APP_RECOVER_MS
+    app.dropped = dropped
+    let action = hotkey_recover(mut app.hotkey, now) { k => app_flag(io, .KeyDown { vk: k }) }
+    app_escape(io, mut app)
+    if action == .Finish {
+        app_do(io, .ArmMask { vk: 0 })
+        app_feed(io, mut app, .Hotkey { action, at_ms: now })
+    }
+    if now >= app.rehook_at && app.hotkey.phase == .Idle && app.dictation.phase_now() == .Idle {
+        app.rehook_at = now + APP_REHOOK_MS
+        app_do(io, .Rehook)
+    }
+}
+
+priv fn app_mic(io: DeskCall -> DeskReply, mut app: App) {
+    while app.mic_open {
+        let reply = io(.MicRead)
+        let .Audio { samples, end_ms } = move reply else { break }
+        let n = samples.len()
+        if n == 0 {
+            break
+        }
+        let chunk = samples.view_of()
+        let input: DictationInput = .Chunk { mic: app.dictation.mic, level_dbfs: app_level_dbfs(chunk), dur_ms: n / APP_SAMPLES_PER_MS, at_ms: end_ms }
+        let effects = app.dictation.step(move input)
+        for effect in effects {
+            if effect is .FeedJob { .. } {
+                for sample in chunk {
+                    app.audio.push(sample)
+                }
+            } else {
+                app_effect(io, mut app, effect)
+            }
+        }
+    }
+    if app.mic_open && app_flag(io, .MicFailed) {
+        app_feed(io, mut app, .MicLost { mic: app.dictation.mic, at_ms: app_num(io, .Now) })
+    }
+}
+
+/// Loudness of a chunk with its DC offset removed; -1000 for digital silence.
+pub fn app_level_dbfs(samples: [f32]) -> f64 {
+    if samples.len() == 0 {
+        return -1000.0
+    }
+    let count = samples.len().to_f64()
+    let sum: f64 = 0.0
+    for s in samples {
+        sum += s.to_f64()
+    }
+    let mean = sum / count
+    let squares: f64 = 0.0
+    for s in samples {
+        let d = s.to_f64() - mean
+        squares += d * d
+    }
+    let power = squares / count
+    if power <= 0.0 {
+        return -1000.0
+    }
+    10.0 * power.log10()
+}
+
+priv fn app_feed(io: DeskCall -> DeskReply, mut app: App, move input: DictationInput) {
+    let effects = app.dictation.step(move input)
+    for effect in effects {
+        app_effect(io, mut app, effect)
+    }
+}
+
+priv fn app_effect(io: DeskCall -> DeskReply, mut app: App, effect: DictationEffect) {
+    match effect {
+        .OpenMic { mic } => {
+            app.mic_open = app_flag(io, .MicOpen)
+            if !app.mic_open {
+                app_feed(io, mut app, .MicLost { mic, at_ms: app_num(io, .Now) })
+            }
+        },
+        .CloseMic { .. } => {
+            app.mic_open = false
+            app_do(io, .MicClose)
+        },
+        .StartJob { job } => {
+            app.audio_job = job
+            app.audio.clear()
+        },
+        // Only chunks feed a job; `app_mic` handles them.
+        .FeedJob { .. } => {},
+        .FinishJob { job, pad_ms } => app_submit(io, mut app, job, pad_ms),
+        .DropJob { job } => {
+            if job == app.audio_job {
+                app.audio.clear()
+            }
+        },
+        .Paste { heard } => { app.pastes.push(PasteItem { heard: heard.clone(), copy_only: false }) },
+        .CopyOnly { heard } => { app.pastes.push(PasteItem { heard: heard.clone(), copy_only: true }) },
+    }
+}
+
+priv fn app_submit(io: DeskCall -> DeskReply, mut app: App, job: u64, pad_ms: u64) {
+    // The recognizer misses short words that start right at the first sample.
+    let audio = Vec.filled<f32>(APP_LEAD_MS * APP_SAMPLES_PER_MS, 0.0)
+    for sample in app.audio {
+        audio.push(sample)
+    }
+    app.audio.clear()
+    for _ in 0..pad_ms * APP_SAMPLES_PER_MS {
+        audio.push(0.0)
+    }
+    if !app_flag(io, .Submit { job: AsrJob { job, audio } }) {
+        app_feed(io, mut app, .TranscriptFailed { job })
+    }
+}

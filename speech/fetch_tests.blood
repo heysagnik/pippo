@@ -1,0 +1,20 @@
+namespace pippo
+
+test "a model is unpacked only when its hash is right" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m")?
+        let plain = std.bytes.of_str("a model")
+        let packed = std.compress.gzip.compress(plain.view_of())
+        let hash = std.crypto.sha256(packed.view_of())
+        let hex = std.bytes.Bytes.new()
+        for byte in hash {
+            hex.push_hex(byte.to_u64(), 2, .Lower)
+        }
+        let sha256 = hex.to_str()?
+        let wrong = "00${sha256[2..]}"
+        assert fetch_install(packed.view_of(), wrong, "/m/a.tzf") == .Damaged
+        assert !std.sys.Fs.exists("/m/a.tzf")?
+        assert fetch_install(packed.view_of(), sha256, "/m/a.tzf") == .Done
+        assert std.sys.Fs.read_text("/m/a.tzf")? == "a model"
+    }
+}

@@ -1,0 +1,23 @@
+namespace pippo
+
+priv fn russian_check(pairs: Vec<(str, str)>) -> Vec<str> {
+    let wrong: Vec<str> = []
+    for pair in pairs {
+        let (from, want) = pair
+        let got = russian_text(from)
+        if got != want {
+            wrong.push("$from: $got, not $want")
+        }
+    }
+    wrong
+}
+
+test "Russian letters as typed in chat" {
+    let wrong = russian_check([("привет, как дела?", "privet, kak dela?"), ("хорошо", "horosho"), ("ещё жёлтый", "esche zholtyy"), ("ёлка моё", "yolka moyo"), ("семья объезд мальчик", "semya obyezd malchik"), ("цена щука это юг", "tsena schuka eto yug"), ("русский", "russkiy")])
+    assert wrong == []
+}
+
+test "Russian capitals, marks and other text" {
+    let wrong = russian_check([("Яна ЯНА Я", "Yana YANA Ya"), ("Щука ЩУКА БОРЩ", "Schuka SCHUKA BORSCH"), ("Ёж", "Yozh"), ("е\u{308}лка мои\u{306}", "yolka moy"), ("замо\u{301}к", "zamok"), ("Hello, café 👍 ;", "Hello, café 👍 ;"), ("", "")])
+    assert wrong == []
+}

@@ -1,0 +1,120 @@
+namespace pippo
+
+// The Vocabulary page: what pippo has learned from corrections, and the user's
+// own words.
+
+priv fn ui_word_found(word: UiWord, query: str) -> bool {
+    let wanted = std.text.ascii_lower_str(query.trim())
+    std.text.ascii_lower_str("${word.heard}\n${word.written}").contains(wanted)
+}
+
+pub fn ui_vocabulary(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    ui_search(mut v, "Search words", m.words_query, t) { move text => .SearchWords(text) }
+    let learned: Vec<u64> = []
+    let own: Vec<u64> = []
+    let learned_count: u64 = 0
+    for at in 0..m.words.len() {
+        let word = m.words[at]
+        let is_learned = m.learned.has(word.heard, word.written)
+        if is_learned {
+            learned_count += 1
+        }
+        if ui_word_found(word, m.words_query) {
+            if is_learned {
+                learned.push(at)
+            } else {
+                own.push(at)
+            }
+        }
+    }
+    let searching = !m.words_query.trim().is_empty()
+
+    v.col("learned", ui.Box { gap: UI_S }) { mut v =>
+        ui_text(mut v, "label", "Learned from your corrections", .Fill, ui_strong(), t.text)
+        if learned.is_empty() {
+            let empty = if searching && learned_count > 0 { "No learned word matches" } else { "Nothing yet. When you fix the same misspelling twice, it shows up here." }
+            ui_text(mut v, "empty", empty, .Fill, ui_prose(), t.muted)
+        } else {
+            ui_word_heads(mut v, t)
+            for at in learned {
+                ui_word_row(mut v, at, m.words[at], true, t)
+            }
+        }
+        let waiting = m.learned.pending()
+        if waiting > 0 {
+            let words = if waiting == 1 { "1 fix seen once is waiting for a second time" } else { "$waiting fixes seen once are waiting for a second time" }
+            ui_text(mut v, "waiting", words, .Fill, ui_small(), t.muted)
+        }
+    }
+
+    v.col("own", ui.Box { gap: UI_S }) { mut v =>
+        ui_text(mut v, "label", "Your words", .Fill, ui_strong(), t.text)
+        if own.is_empty() {
+            let empty = if searching { "No word of yours matches" } else { "Add names and terms pippo should spell your way." }
+            ui_text(mut v, "empty", empty, .Fill, ui_prose(), t.muted)
+        } else {
+            ui_word_heads(mut v, t)
+            for at in own {
+                ui_word_row(mut v, at, m.words[at], false, t)
+            }
+        }
+        if !m.words_locked {
+            v.row("add", ui.Box {}) { mut v => ui_button(mut v, "button", "Add word", t, t.text, .AddTerm) }
+        }
+    }
+
+    let blocked = m.learned.blocked()
+    if !blocked.is_empty() || m.learned.blocked_unnamed() > 0 {
+        v.col("removed", ui.Box { gap: UI_S }) { mut v =>
+            ui_text(mut v, "label", "Removed, not learned again", .Fill, ui_strong(), t.text)
+            for at in 0..blocked.len() {
+                let word = UiWord { heard: blocked[at].heard.clone(), written: blocked[at].written.clone() }
+                if ui_word_found(word, m.words_query) {
+                    v.row("removed-$at", ui.Box { gap: UI_S, align: .Center }) { mut v =>
+                        ui_text(mut v, "text", "${word.heard} → ${word.written}", .Fill, ui_prose(), t.muted)
+                        ui_button(mut v, "allow", "Allow again", t, t.text, .AllowAgain(at))
+                    }
+                }
+            }
+            let unnamed = m.learned.blocked_unnamed()
+            if unnamed > 0 {
+                ui_text(mut v, "unnamed", "$unnamed more were removed earlier; their text was not kept", .Fill, ui_small(), t.muted)
+            }
+        }
+    }
+
+    if !m.learned.empty() && !m.words_locked {
+        v.row("forget", ui.Box { gap: UI_S, align: .Center }) { mut v =>
+            if m.forgetting {
+                ui_button(mut v, "cancel", "Cancel", t, t.text, .CancelForget)
+                ui_button(mut v, "confirm", "Forget it all", t, t.danger, .ForgetLearned)
+            } else {
+                ui_button(mut v, "ask", "Forget everything learned…", t, t.text, .ForgetLearned)
+            }
+        }
+    }
+}
+
+priv fn ui_word_heads(mut v: ui.View<UiMsg>, t: UiTheme) {
+    v.row("heads", ui.Box { gap: UI_S }) { mut v =>
+        v.row("heard", ui.Box {}) { mut v => ui_text(mut v, "text", "Heard as", .Fill, ui_small(), t.muted) }
+        v.row("written", ui.Box {}) { mut v => ui_text(mut v, "text", "Written as", .Fill, ui_small(), t.muted) }
+    }
+}
+
+priv fn ui_word_row(mut v: ui.View<UiMsg>, at: u64, word: UiWord, learned: bool, t: UiTheme) {
+    v.row("word-$at", ui.Box { gap: UI_S, align: .Center }) { mut v =>
+        v.col("heard", ui.Box {}) { mut v =>
+            let spec = ui_input(mut v, word.heard, UI_M, t)
+            v.field("input", "optional", word.heard, spec) { move text => .WordHeard { at, text } }
+        }
+        v.col("written", ui.Box {}) { mut v =>
+            let spec = ui_input(mut v, word.written, UI_M, t)
+            v.field("input", "e.g. Cappuccino", word.written, spec) { move text => .WordWritten { at, text } }
+        }
+        if learned {
+            ui_icon_button(mut v, "keep", .Check, "Keep as my own word", t, .KeepWord(at))
+        }
+        ui_icon_button(mut v, "remove", .Trash, "Remove", t, .RemoveWord(at))
+    }
+}

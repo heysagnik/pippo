@@ -1,0 +1,327 @@
+namespace pippo
+
+// First run: what pippo is, which languages to download, which microphone, and a
+// try. It takes the whole window until a model is installed and it is finished.
+
+pub const UI_SETUP_W: f32 = 600.0
+priv const UI_SETUP_COLUMN: f32 = 480.0
+
+@derive(Copy, Eq, Show)
+pub enum UiStep {
+    Welcome
+    Languages
+    Microphone
+    TryIt
+}
+
+pub struct UiSetup {
+    pub step: UiStep = .Welcome
+    /// The models chosen, by file.
+    pub picked: Vec<str>
+    /// Whether every other language is listed too.
+    pub more: bool = false
+    pub login: bool = true
+    /// What was last dictated while trying.
+    pub practice: str = ""
+}
+
+priv struct UiOffer { label: str, about: str, file: str }
+
+priv fn ui_offers() -> Vec<UiOffer> {
+    [
+        UiOffer { label: "English", about: "Also Spanish, Italian and Portuguese", file: "en-es-it-pt" },
+        UiOffer { label: "Hindi and Hinglish", about: "Written in English letters, or Devanagari", file: "hi-mr-ur" },
+        UiOffer { label: "Bengali and Banglish", about: "Written in English letters, or Bengali", file: "bn" },
+    ]
+}
+
+/// The setup to show when the data folder has no model that can be used.
+pub fn ui_setup_start(folder: str, models: Vec<SpeechModel>) -> Option<UiSetup> needs { std.sys.Fs } {
+    let installed = false
+    for model in models {
+        installed = installed || model.installed
+    }
+    if installed && ui_has_file(folder, speech_vad()) {
+        return .None
+    }
+    .Some(UiSetup { picked: ["en-es-it-pt"] })
+}
+
+priv fn ui_has_file(folder: str, file: SpeechFile) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(speech_file_path(folder, file.name)) ?? false
+}
+
+/// What must still be downloaded to use the models `picked`; `detect` adds the
+/// language detector.
+pub fn UiModel.missing(m: UiModel, picked: Vec<str>, detect: bool) -> Vec<SpeechFile> needs { std.sys.Fs } {
+    let files: Vec<SpeechFile> = []
+    if !ui_has_file(m.folder, speech_vad()) {
+        files.push(speech_vad())
+    }
+    if detect && !ui_has_file(m.folder, speech_lid()) {
+        files.push(speech_lid())
+    }
+    for model in m.models {
+        if !model.installed && picked.contains(model.file) {
+            files.push(model.download())
+        }
+    }
+    files
+}
+
+/// Downloads what the chosen languages still need, or puts them to use.
+pub fn UiModel.setup_languages(mut m: UiModel) -> UiEffect needs { std.sys.Fs } {
+    let .Some(found) = m.setup else { return .None }
+    let setup = found.clone()
+    if setup.picked.is_empty() || m.download is .Some(_) {
+        return .None
+    }
+    let files = m.missing(setup.picked, setup.picked.len() > 1)
+    if files.is_empty() {
+        return m.setup_use()
+    }
+    m.begin_download(files, .None)
+}
+
+/// Starts on the chosen languages, detecting which is spoken if there are several,
+/// and goes on to the microphone.
+pub fn UiModel.setup_use(mut m: UiModel) -> UiEffect needs { std.sys.Fs } {
+    let .Some(found) = m.setup else { return .None }
+    let setup = found.clone()
+    for model in m.models {
+        if model.installed && setup.picked.contains(model.file) {
+            m.settings.auto = setup.picked.len() > 1
+            m.speech_next = .Some(model.start("", ""))
+            break
+        }
+    }
+    setup.step = .Microphone
+    m.setup = .Some(setup.clone())
+    ui_save_settings(mut m)
+    .Configure
+}
+
+/// The room the header and footer take; the step is centred in what is left.
+priv const UI_SETUP_HEAD: f32 = 172.0
+priv const UI_SETUP_FOOT: f32 = 68.0
+/// Back and the step's button keep their places whatever their words.
+priv const UI_SETUP_SIDE: f32 = 116.0
+
+pub fn ui_setup(m: UiModel, setup: UiSetup, t: UiTheme, mut v: ui.View<UiMsg>) {
+    if setup.step != .Welcome && m.download is .None {
+        v.key(.Escape, ui.Mods {}, .SetupBack)
+    }
+    if m.recording is .None && m.download is .None && !setup.picked.is_empty() {
+        v.key(.Enter, ui.Mods {}, .SetupNext)
+    }
+    let (title, about) = ui_setup_words(m, setup)
+    v.col("setup", ui.Box { h: .Fill }) { mut v =>
+        v.col("head", ui.Box { h: .Fixed { pt: UI_SETUP_HEAD }, gap: UI_S, align: .Center, justify: .End, pad: ui.Insets.xy(t.pad(), 0.0) }) { mut v =>
+            v.row("mark", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: UI_S } }) { mut v => ui_mark(mut v, "icon", 56.0) }
+            ui_setup_line(mut v, "title-${setup.step}", title, ui_font(22.0, UI_FACE_MEDIUM, 28.0), t.text)
+            ui_setup_line(mut v, "about-${setup.step}", about, ui_prose(), t.muted)
+        }
+        v.scroll("step-${setup.step}", ui.Box { h: .Fill, pad: ui.Insets.xy(t.pad(), 0.0) }) { mut v =>
+            v.row("middle", ui.Box { justify: .Center }) { mut v =>
+                let room = std.num.max<f32>(t.place.height - UI_SETUP_HEAD - UI_SETUP_FOOT, 0.0)
+                let arriving = v.style(ui.Style { fade_enter: true })
+                v.col("column", ui.Box { style: arriving, gap: UI_M, max_w: UI_SETUP_COLUMN, min_h: room, justify: .Center, pad: ui.Insets.xy(0.0, UI_L) }) { mut v =>
+                    if !m.error.is_empty() {
+                        ui_setup_line(mut v, "error", m.error, ui_prose(), t.danger)
+                    }
+                    match setup.step {
+                        .Welcome => ui_setup_welcome(t, mut v),
+                        .Languages => ui_setup_pick(m, setup, t, mut v),
+                        .Microphone => ui_setup_mic(m, t, mut v),
+                        .TryIt => ui_setup_try(m, setup, t, mut v),
+                    }
+                }
+            }
+        }
+        ui_setup_foot(m, setup, t, mut v)
+    }
+}
+
+priv fn ui_setup_words(m: UiModel, setup: UiSetup) -> (str, str) {
+    match setup.step {
+        .Welcome => ("Talk, and pippo types", "Hold a key, speak, let go."),
+        .Languages => ("What do you speak?", "Pick every language you use."),
+        .Microphone => ("Check your microphone", "Say something. The bars should move."),
+        .TryIt => ("Try it", if m.settings.mode == .Tap || m.settings.mode == .DoubleTap { "Use your key, say a sentence, then tap again." } else { "Hold the key, say a sentence, let go." }),
+    }
+}
+
+/// A centred line that may wrap.
+priv fn ui_setup_line(mut v: ui.View<UiMsg>, key: str, text: str, font: ui.Font, color: ui.Color) {
+    let style = v.style(ui.Style { font, color: .Some(color), text_align: .Some(.Center), fade_enter: true })
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+priv fn ui_setup_foot(m: UiModel, setup: UiSetup, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let number: u64 = match setup.step { .Welcome => 0, .Languages => 1, .Microphone => 2, .TryIt => 3 }
+    v.row("foot", ui.Box { h: .Fixed { pt: UI_SETUP_FOOT }, align: .Center, pad: ui.Insets.xy(t.pad(), 0.0) }) { mut v =>
+        v.row("back", ui.Box { w: .Fixed { pt: UI_SETUP_SIDE } }) { mut v =>
+            if setup.step != .Welcome && m.download is .None {
+                ui_button(mut v, "back", "Back", t, t.text, .SetupBack)
+            }
+        }
+        v.row("dots", ui.Box { gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+            for at in 0u64..4 {
+                let here = ui.clamp01(v.spring("dot-$at", if at == number { 1.0 } else { 0.0 }, UI_SLIDING))
+                ui_box(mut v, "dot-$at", .Fixed { pt: 6.0 + 12.0 * here }, .Fixed { pt: 6.0 }, t.track.mix_srgb(t.accent, here), 3.0)
+            }
+        }
+        v.row("forward", ui.Box { w: .Fixed { pt: UI_SETUP_SIDE }, justify: .End }) { mut v =>
+            match setup.step {
+                .Welcome => ui_primary_button(mut v, "start", "Get started", t, .SetupNext),
+                .Languages => {
+                    if m.download is .Some(_) {
+                        ui_button(mut v, "cancel", "Cancel", t, t.text, .CancelDownload)
+                    } else if setup.picked.is_empty() {
+                        let off = v.style(ui.Style { font: ui_strong(), color: .Some(t.faint), bg: .Some(t.field), radius: UI_R, pad: ui.Insets.xy(UI_M, UI_XS) })
+                        v.text_box("off", "Continue", .Hug, .Fixed { pt: UI_CONTROL }, off)
+                    } else {
+                        ui_primary_button(mut v, "continue", if m.error.is_empty() { "Continue" } else { "Try again" }, t, .SetupNext)
+                    }
+                },
+                .Microphone => ui_primary_button(mut v, "mic-next", "Continue", t, .SetupNext),
+                .TryIt => ui_primary_button(mut v, "finish", "Finish", t, .SetupNext),
+            }
+        }
+    }
+}
+
+priv fn ui_setup_card(mut v: ui.View<UiMsg>, key: str, t: UiTheme, body: |mut ui.View<UiMsg>| -> ()) {
+    let card = v.style(ui.Style { bg: .Some(t.raised), radius: UI_R_CARD, border_w: 1.0, border: .Some(t.line) })
+    v.col(key, ui.Box { style: card, pad: ui.Insets.xy(t.card_pad(), UI_XS) }) { mut v => body(mut v) }
+}
+
+priv fn ui_setup_welcome(t: UiTheme, mut v: ui.View<UiMsg>) {
+    let points: Vec<(UiIcon, str, str)> = [
+        (.Keyboard, "Works in any app", "The words appear wherever your cursor is."),
+        (.Check, "Stays on this computer", "Your speech is never sent anywhere."),
+        (.Microphone, "Ready in a minute", "Pick languages, check the mic, try it."),
+    ]
+    ui_setup_card(mut v, "points", t) { mut v =>
+        for at in 0..points.len() {
+            let (icon, title, about) = points[at]
+            if at > 0 {
+                ui_hline(mut v, "rule-$at", t.line)
+            }
+            v.row("point-$at", ui.Box { gap: UI_M, align: .Center, pad: ui.Insets.xy(0.0, UI_ROW_PAD) }) { mut v =>
+                ui_icon(mut v, "icon", icon, t.accent)
+                v.col("copy", ui.Box { gap: 2.0 }) { mut v =>
+                    ui_text(mut v, "title", title, .Fill, ui_strong(), t.text)
+                    ui_text(mut v, "about", about, .Fill, ui_prose(), t.muted)
+                }
+            }
+        }
+    }
+}
+
+priv fn ui_setup_pick(m: UiModel, setup: UiSetup, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let offers = ui_offers()
+    let offered: Vec<str> = []
+    for offer in offers {
+        offered.push(offer.file.clone())
+        if speech_index(m.models, offer.file) is .Some(at) {
+            ui_language_card(mut v, m, setup, m.models[at], offer.label, offer.about, t)
+        }
+    }
+    if setup.more {
+        for model in m.models {
+            if !offered.contains(model.file) {
+                ui_language_card(mut v, m, setup, model, model.title(), "", t)
+            }
+        }
+    } else {
+        v.row("more", ui.Box { justify: .Center }) { mut v => ui_button(mut v, "button", "More languages", t, t.muted, .SetupMore) }
+    }
+}
+
+/// A language to choose, with its download's size, or how far along it is.
+priv fn ui_language_card(mut v: ui.View<UiMsg>, m: UiModel, setup: UiSetup, model: SpeechModel, label: str, about: str, t: UiTheme) {
+    let on = setup.picked.contains(model.file)
+    let status = if model.installed { "Ready" } else { model.size() }
+    let done: f32 = -1.0
+    if on && !model.installed && m.download is .Some(download) {
+        status = "Waiting"
+        let name = model.download().name
+        for at in 0..download.files.len() {
+            if download.files[at].name == name && at == download.at {
+                done = ui.clamp01(m.fetched_bytes.to_f32() / model.bytes.to_f32())
+                status = "${(done * 100.0).to_u32()}%"
+            }
+        }
+    }
+    let touch = ui_touch(mut v, model.file, t)
+    let chosen = ui.clamp01(v.spring("${model.file}-chosen", if on { 1.0 } else { 0.0 }, motion.SWIFT))
+    let style = v.style(ui.Style {
+        radius: UI_R_OPTION, bg: .Some(touch.fill(t.raised, t.field, t.lit)), border_w: 1.0 + 0.5 * chosen,
+        border: .Some(t.line.mix_srgb(t.accent, chosen)), scale: 1.0 - UI_SINK / 2.0 * touch.held,
+    })
+    v.col(model.file, ui.Box { style, gap: UI_S, pad: ui.Insets.xy(UI_L, UI_M) }) { mut v =>
+        v.row("line", ui.Box { gap: UI_M, align: .Center }) { mut v =>
+            let mark = v.style(ui.Style { bg: .Some(t.field.mix_srgb(t.accent, chosen)), corners: .Circle, border_w: 1.0, border: .Some(t.border.mix_srgb(t.accent, chosen)) })
+            v.row("mark", ui.Box { style: mark, w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
+                if on {
+                    ui_icon_in(mut v, "check", .Check, 14.0, ui_hex(0xffffff))
+                }
+            }
+            v.col("copy", ui.Box { gap: 1.0 }) { mut v =>
+                ui_text(mut v, "label", label, .Fill, ui_strong(), t.text)
+                if !about.is_empty() {
+                    ui_text(mut v, "about", about, .Fill, ui_small(), t.muted)
+                }
+            }
+            ui_text(mut v, "status", status, .Hug, ui_small(), t.muted)
+        }
+        if done >= 0.0 {
+            v.row("bar", ui.Box {}) { mut v =>
+                ui_box(mut v, "done", .Fixed { pt: (std.num.min<f32>(UI_SETUP_COLUMN, t.place.width - 2.0 * t.pad()) - 2.0 * UI_L) * done }, .Fixed { pt: 4.0 }, t.accent, 2.0)
+                ui_box(mut v, "rest", .Fill, .Fixed { pt: 4.0 }, t.track, 2.0)
+            }
+        }
+    }
+    v.on_click(.SetupPick(model.file.clone()))
+    v.describe_label(if on { "$label, chosen, $status" } else { "$label, $status" })
+}
+
+priv const UI_SETUP_BARS: u64 = 32
+
+priv fn ui_setup_mic(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    ui_setup_card(mut v, "level", t) { mut v =>
+        v.row("meter", ui.Box { h: .Fixed { pt: 96.0 }, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
+            let lit = (m.mic_level * UI_SETUP_BARS.to_f32() + 0.5).to_u64()
+            for at in 0..UI_SETUP_BARS {
+                let tall = 16.0 + 48.0 * std.f32.sin(3.14159 * (at.to_f32() + 0.5) / UI_SETUP_BARS.to_f32())
+                ui_box(mut v, "bar-$at", .Fixed { pt: 6.0 }, .Fixed { pt: if at < lit { tall } else { 8.0 } }, if at < lit { t.accent } else { t.track }, 3.0)
+            }
+        }
+        v.describe_label("Microphone level")
+    }
+    ui_setup_card(mut v, "mics", t) { mut v => ui_mic_list(m, t, mut v) }
+}
+
+priv fn ui_setup_try(m: UiModel, setup: UiSetup, t: UiTheme, mut v: ui.View<UiMsg>) {
+    v.row("caps", ui.Box { justify: .Center }) { mut v =>
+        ui_shortcut(mut v, .Dictation, m.settings.shortcut, "Dictation keys", UI_CAPS_BIG, m, t)
+    }
+    let changing = m.recording == .Some(.Dictation)
+    let hint = if !m.recorder_refusal.is_empty() { m.recorder_refusal.clone() } else if changing { "Press the new keys. Esc cancels." } else { "Click the key to change it" }
+    ui_setup_line(mut v, "hint", hint, ui_small(), if m.recorder_refusal.is_empty() { t.faint } else { t.danger })
+    let worked = !setup.practice.is_empty()
+    let box = v.style(ui.Style { bg: .Some(t.raised), radius: UI_R_OPTION, border_w: 1.0, border: .Some(if worked { t.success } else { t.line }) })
+    v.col("practice", ui.Box { style: box, min_h: 80.0, gap: UI_S, justify: .Center, pad: ui.Insets.all(UI_M) }) { mut v =>
+        let waiting = if m.speech_next is .Some(_) { "Getting ready…" } else { "Your words will appear here" }
+        ui_setup_line(mut v, "text", if worked { setup.practice.clone() } else { waiting }, ui_prose(), if worked { t.text } else { t.faint })
+        if worked {
+            ui_setup_line(mut v, "worked", "That worked. You're all set.", ui_small(), t.success)
+        }
+    }
+    ui_setup_card(mut v, "options", t) { mut v =>
+        ui_switch_row(mut v, "login", "Open at login", "Starts with Windows, in the tray", setup.login, t, .SetupLogin)
+        ui_hline(mut v, "rule", t.line)
+        ui_switch_row(mut v, "learn", "Learn from my corrections", "Notices how you fix typed text, on this computer only", m.settings.learn, t, .ToggleLearn)
+    }
+}

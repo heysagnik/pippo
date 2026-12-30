@@ -1,0 +1,47 @@
+namespace pippo
+
+test "missing settings are the defaults, and saving makes the folder" {
+    provide { std.sys.MemFs } {
+        assert Settings.load("/data/pippo/settings.json") == Settings {}
+        Settings { history: .Forever }.save("/data/pippo/settings.json")?
+        assert Settings.load("/data/pippo/settings.json").history == .Forever
+    }
+}
+
+test "a bad settings file is kept aside before saving" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/s.json", "{oops")?
+        assert Settings.load("/s.json") == Settings {}
+        Settings { history: .Off }.save("/s.json")?
+        std.sys.write_text("/s.json", "again")?
+        Settings { history: .Day }.save("/s.json")?
+        assert std.sys.Fs.read_text("/s.json.bad-1")? == "{oops"
+        assert std.sys.Fs.read_text("/s.json.bad-2")? == "again"
+        assert Settings.load("/s.json").history == .Day
+    }
+}
+
+test "a setting left out keeps its default" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/s.json", "{}")?
+        assert Settings.load("/s.json") == Settings {}
+    }
+}
+
+test "a shortcut and a model are kept, unusable ones are not" {
+    provide { std.sys.MemFs } {
+        let chosen = Settings { shortcut: Shortcut { vk: 0x20, ctrl: true }, speech: Speech { model: "hi-mr-ur", language: "hi" } }
+        chosen.save("/s.json")?
+        assert Settings.load("/s.json") == chosen
+        Settings { shortcut: Shortcut { vk: 0x41 }, speech: Speech { model: "gone", language: "en" } }.save("/s.json")?
+        assert Settings.load("/s.json") == Settings {}
+    }
+}
+
+test "a setting from another version is passed over, and percentages are held in range" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/s.json", "{\"indicator\": true, \"lower_to\": 900, \"mic_ready\": true}")?
+        let back = Settings.load("/s.json")
+        assert back.mic_ready && back.lower_to == 100
+    }
+}

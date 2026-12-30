@@ -1,0 +1,540 @@
+namespace pippo
+
+// Every setting: its page, its words, and the row that changes it.
+
+/// The pages, in the sidebar's order.
+@derive(Copy, Eq, Show)
+pub enum UiPage {
+    General
+    Shortcuts
+    Microphone
+    Transcription
+    Vocabulary
+    Dictating
+    History
+    About
+}
+
+@derive(Copy, Eq, Show)
+pub enum UiSetting {
+    Listening
+    Login
+    ListenAtStart
+    DictationKeys
+    PasteKeys
+    Behavior
+    Input
+    Bluetooth
+    MicReady
+    Language
+    SpeechModel
+    Romanize
+    RomanizeBengali
+    Letters
+    Learn
+    Fillers
+    Lowercase
+    FinalPeriod
+    Indicator
+    Sounds
+    OtherAudio
+    Past
+    Retention
+    Recordings
+    ClearHistory
+    Pippo
+    Updates
+    Source
+    DataFolder
+    Credits
+}
+
+pub fn ui_pages() -> Vec<UiPage> { [.General, .Shortcuts, .Microphone, .Transcription, .Vocabulary, .Dictating, .History, .About] }
+
+priv fn ui_page_name(page: UiPage) -> str {
+    match page {
+        .General => "General",
+        .Shortcuts => "Shortcuts",
+        .Microphone => "Microphone",
+        .Transcription => "Transcription",
+        .Vocabulary => "Vocabulary",
+        .Dictating => "While dictating",
+        .History => "History",
+        .About => "About",
+    }
+}
+
+priv fn ui_page_about(page: UiPage) -> str {
+    match page {
+        .General => "Whether pippo listens, and how it starts",
+        .Shortcuts => "The keys, and what holding or tapping them does",
+        .Microphone => "What pippo hears you with",
+        .Transcription => "How speech becomes text",
+        .Vocabulary => "Names and words pippo should spell your way",
+        .Dictating => "What you see and hear while you talk",
+        .History => "What pippo keeps, on this computer only",
+        .About => "What pippo is, and what it is made with",
+    }
+}
+
+/// The label over a page's card.
+priv fn ui_page_label(page: UiPage) -> str {
+    match page {
+        .General => "Listening",
+        .Shortcuts => "Keys",
+        .Microphone => "Device",
+        .Transcription => "Speech and text",
+        .Vocabulary => "Learning",
+        .Dictating => "Feedback",
+        .History => "Dictations",
+        .About => "This copy",
+    }
+}
+
+pub fn ui_page_settings(page: UiPage, m: UiModel) -> Vec<UiSetting> {
+    let settings: Vec<UiSetting> = match page {
+        .General => [.Listening, .Login, .ListenAtStart],
+        .Shortcuts => [.DictationKeys, .PasteKeys, .Behavior],
+        .Microphone => [.Input, .Bluetooth, .MicReady],
+        .Transcription => [.Language, .SpeechModel, .Romanize, .RomanizeBengali, .Letters, .Fillers, .Lowercase, .FinalPeriod],
+        .Vocabulary => [.Learn],
+        .Dictating => [.Indicator, .Sounds, .OtherAudio],
+        .History => [.Past, .Retention, .Recordings, .ClearHistory],
+        .About => [.Pippo, .Updates, .Source, .DataFolder, .Credits],
+    }
+    if m.romanizing().is_empty() {
+        settings.retain { s => s != .Romanize }
+    }
+    if !m.hears_bengali() {
+        settings.retain { s => s != .RomanizeBengali }
+    }
+    if m.letter_languages().is_empty() {
+        settings.retain { s => s != .Letters }
+    }
+    settings
+}
+
+/// A setting's title, and the line under it.
+priv fn ui_setting_words(setting: UiSetting, m: UiModel) -> (str, str) {
+    match setting {
+        .Listening => if m.listening { ui_mode_words(m.settings.mode) } else { ("Paused", "The keys do nothing until you resume") },
+        .Login => ("Open at login", "Starts in the tray, without this window"),
+        .ListenAtStart => ("Listen as soon as pippo opens", "Otherwise it waits until you resume it"),
+        .DictationKeys => ("Dictate", "Click the keys to change them"),
+        .PasteKeys => ("Paste the last dictation", "Types it again, wherever the cursor is"),
+        .Behavior => ("Shortcut behavior", "Esc drops a hands-free recording"),
+        .Input => ("Input", "The microphone to listen with"),
+        .Bluetooth => ("Avoid Bluetooth mics", "Headsets sound worse while their mic is on"),
+        .MicReady => ("Keep the mic ready", "Starts instantly, but Windows always shows the mic in use"),
+        .Language => ("Language", if m.settings.auto { "Detected for each dictation" } else { "The one you dictate in" }),
+        .SpeechModel => ("Speech model", "Runs on this computer"),
+        .Romanize => ("Write ${speech_language_name(m.models, m.romanizing())} in English letters", "The way you would type it in a chat"),
+        .RomanizeBengali => ("Write Bengali in English letters", "The way you would type it in a chat"),
+        .Letters => (ui_letters_title(m), "The way you would type it in a chat"),
+        .Learn => ("Learn from my corrections", "Watches your typing briefly after each dictation; a fix made twice joins the vocabulary"),
+        .Fillers => ("Remove filler words", if m.settings.speech.language == "en" && !m.settings.auto { "Um, uh and repeated words" } else { "Um, uh and repeated words, in English only" }),
+        .Lowercase => ("All lowercase", "Types without capitals"),
+        .FinalPeriod => ("Drop the final period", "For chats and search boxes"),
+        .Indicator => ("Indicator", "Shows your voice over other apps"),
+        .Sounds => ("Sounds", "Mark where dictation starts and stops"),
+        .OtherAudio => ("Other audio", "Music and calls while you dictate"),
+        .Past => ("Past dictations", "Search, copy or delete them"),
+        .Retention => ("Keep for", if m.settings.history == .Off { "New dictations are not kept" } else { "Older ones are deleted" }),
+        .Recordings => ("Keep recordings", "To transcribe again, deleted with the text"),
+        .ClearHistory => ("Clear history", "Deletes every dictation and recording"),
+        .Pippo => ("pippo", "Types what you say into any app. Speech is recognized on this computer and never sent anywhere."),
+        .Updates => ui_update_words(m),
+        .Source => ("Source code", UI_SOURCE[8..].clone()),
+        .DataFolder => ("Data folder", m.folder.clone()),
+        .Credits => ("Credits", "The licences are in THIRD_PARTY_NOTICES.md, with the source code"),
+    }
+}
+
+/// What the dictation keys do.
+priv fn ui_mode_words(mode: ShortcutMode) -> (str, str) {
+    match mode {
+        .HoldOrDoubleTap => ("Hold to talk", "Let go and pippo types it, in any app. Double-tap to go hands-free."),
+        .Hold => ("Hold to talk", "Let go and pippo types it, in any app"),
+        .Tap => ("Tap to talk", "Tap again and pippo types it, in any app"),
+        .DoubleTap => ("Double-tap to talk", "Tap again and pippo types it, in any app"),
+    }
+}
+
+priv fn ui_mode_name(mode: ShortcutMode) -> str {
+    match mode {
+        .HoldOrDoubleTap => "Hold or double-tap",
+        .Hold => "Hold",
+        .Tap => "Tap",
+        .DoubleTap => "Double-tap",
+    }
+}
+
+priv fn ui_mode_text(mode: ShortcutMode) -> str {
+    match mode {
+        .HoldOrDoubleTap => "Double-tap to go hands-free",
+        .Hold => "Let go to type",
+        .Tap => "Hands-free, tap again to type",
+        .DoubleTap => "Hands-free, tap once to type",
+    }
+}
+
+priv fn ui_behavior(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let now = m.settings.mode
+    ui_select(mut v, "Shortcut behavior", ui_mode_name(now), m.menu == .Behavior, t, .Menu(.Behavior)) { mut v =>
+        let modes: Vec<ShortcutMode> = [.HoldOrDoubleTap, .Hold, .Tap, .DoubleTap]
+        for mode in modes {
+            ui_choice_about(mut v, ui_mode_name(mode), ui_mode_name(mode), ui_mode_text(mode), mode == now, t, .UseMode(mode))
+        }
+    }
+}
+
+/// The settings of `page` that have every word of the search.
+pub fn ui_found(page: UiPage, m: UiModel) -> Vec<UiSetting> {
+    let found: Vec<UiSetting> = []
+    for setting in ui_page_settings(page, m) {
+        let (title, about) = ui_setting_words(setting, m)
+        let words = std.text.ascii_lower_str("${ui_page_name(page)} $title $about")
+        let all = true
+        for part in std.text.ascii_lower_str(m.find).split(" ") {
+            all = all && words.contains(part)
+        }
+        if all {
+            found.push(setting)
+        }
+    }
+    found
+}
+
+priv fn ui_setting(mut v: ui.View<UiMsg>, setting: UiSetting, m: UiModel, t: UiTheme) {
+    let s = m.settings
+    let (title, about) = ui_setting_words(setting, m)
+    let key = "$setting"
+    match setting {
+        .Listening => ui_listening(mut v, title, about, m, t),
+        .Login => ui_switch_row(mut v, key, title, about, m.login, t, .ToggleLogin),
+        .ListenAtStart => ui_switch_row(mut v, key, title, about, s.listen_at_start, t, .ToggleListenAtStart),
+        .DictationKeys => ui_shortcut_row(mut v, key, title, about, .Dictation, s.shortcut, m, t),
+        .PasteKeys => ui_shortcut_row(mut v, key, title, about, .PasteLast, s.paste_last, m, t),
+        .Behavior => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_behavior(m, t, mut v) },
+        .Input => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_microphones(m, t, mut v) },
+        .Bluetooth => ui_switch_row(mut v, key, title, about, s.avoid_bluetooth, t, .ToggleAvoidBluetooth),
+        .MicReady => ui_switch_row(mut v, key, title, about, s.mic_ready, t, .ToggleMicReady),
+        .Language => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_language(m, t, mut v) },
+        .SpeechModel => {
+            let model = if m.speech_next is .Some(_) { "Loading…" } else if s.auto { "By language" } else { m.models[m.model_index()].title() }
+            ui_open_row(mut v, key, title, about, model, t, .Models(true))
+        },
+        .Romanize => ui_switch_row(mut v, key, title, about, if m.romanizing() == "mr" { s.output.marathi_letters } else { s.output.hindi_letters }, t, .ToggleRomanize),
+        .RomanizeBengali => ui_switch_row(mut v, key, title, about, s.output.bengali_letters, t, .ToggleRomanizeBengali),
+        .Letters => ui_letters(mut v, key, title, about, m, t),
+        .Learn => ui_switch_row(mut v, key, title, about, s.learn, t, .ToggleLearn),
+        .Fillers => ui_switch_row(mut v, key, title, about, s.output.cleanup, t, .ToggleCleanup),
+        .Lowercase => ui_switch_row(mut v, key, title, about, s.output.lowercase, t, .ToggleLowercase),
+        .FinalPeriod => ui_switch_row(mut v, key, title, about, s.output.no_final_period, t, .ToggleFinalPeriod),
+        .Indicator => {
+            if t.narrow() {
+                ui_under_row(mut v, key, title, about, t) { mut v => ui_places(m, t, mut v) }
+            } else {
+                ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_places(m, t, mut v) }
+            }
+        },
+        .Sounds => ui_open_row(mut v, key, title, about, if s.sounds.on { ui_sound_label(s.sounds.kind) } else { "Off" }, t, .Sounds(true)),
+        .OtherAudio => ui_other_audio(mut v, title, about, m, t),
+        .Past => ui_open_row(mut v, key, title, about, if m.history.entries.is_empty() { "None" } else { "${m.history.entries.len()} kept" }, t, .Past(true)),
+        .Retention => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_retention(m, t, mut v) },
+        .Recordings => ui_switch_row(mut v, key, title, about, s.recordings, t, .ToggleRecordings),
+        .ClearHistory => ui_row(mut v, key, title, about, t.muted, t) { mut v =>
+            if m.clearing {
+                ui_button(mut v, "cancel", "Cancel", t, t.text, .CancelClear)
+                ui_space(mut v, "gap", .Fixed { pt: UI_S }, .Fixed { pt: 0.0 })
+                ui_button(mut v, "confirm", "Delete all", t, t.danger, .Clear)
+            } else {
+                ui_button(mut v, "ask", "Clear…", t, t.text, .Clear)
+            }
+        },
+        .Pippo => ui_pippo(mut v, about, t),
+        .Updates => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_update_actions(m, t, mut v) },
+        .Source => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_button(mut v, "open", "Open", t, t.text, .OpenSource) },
+        .DataFolder => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_button(mut v, "open", "Open", t, t.text, .OpenFolder) },
+        .Credits => ui_under_row(mut v, key, title, about, t) { mut v => ui_credits(mut v, t) },
+    }
+}
+
+priv const UI_KEYS_HELP: str = "A key with Ctrl or Alt, or two modifiers. Esc cancels."
+
+/// Whether pippo listens, over the keys that start a dictation.
+priv fn ui_listening(mut v: ui.View<UiMsg>, title: str, about: str, m: UiModel, t: UiTheme) {
+    let changing = m.recording == .Some(.Dictation)
+    let refused = changing && !m.recorder_refusal.is_empty()
+    v.col("Listening", ui.Box { gap: UI_L, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: UI_XL } }) { mut v =>
+        ui_row(mut v, "about", if changing { "Press the new keys" } else { title }, if refused { m.recorder_refusal.clone() } else if changing { UI_KEYS_HELP } else { about.clone() }, if refused { t.danger } else { t.muted }, t) { mut v =>
+            ui_box(mut v, "dot", .Fixed { pt: 8.0 }, .Fixed { pt: 8.0 }, if m.listening { t.success } else { t.faint }, 4.0)
+            v.row("state", ui.Box { w: .Hug, pad: ui.Insets { left: UI_S, top: 0.0, right: UI_M, bottom: 0.0 } }) { mut v =>
+                ui_text(mut v, "text", if m.listening { "Ready" } else { "Paused" }, .Hug, ui_body(), t.muted)
+            }
+            ui_button(mut v, "listen", if m.listening { "Pause" } else { "Resume" }, t, t.text, .Listen(!m.listening))
+        }
+        let ready = v.style(ui.Style { opacity: if m.listening || changing { 1.0 } else { 0.45 } })
+        v.row("caps", ui.Box { style: ready }) { mut v =>
+            ui_shortcut(mut v, .Dictation, m.settings.shortcut, "Dictation keys", if t.narrow() { UiCaps { bar: 64.0, ..UI_CAPS_BIG } } else { UI_CAPS_BIG }, m, t)
+        }
+    }
+}
+
+priv fn ui_shortcut_row(mut v: ui.View<UiMsg>, key: str, title: str, about: str, slot: ShortcutSlot, shortcut: Shortcut, m: UiModel, t: UiTheme) {
+    let changing = m.recording == .Some(slot)
+    let refused = changing && !m.recorder_refusal.is_empty()
+    let note = shortcut.note()
+    let detail = if refused { m.recorder_refusal.clone() } else if changing { UI_KEYS_HELP } else if note.is_empty() { about } else { note }
+    ui_row(mut v, key, title, detail, if refused { t.danger } else { t.muted }, t) { mut v =>
+        ui_shortcut(mut v, slot, shortcut, title, UI_CAPS, m, t)
+    }
+}
+
+/// The program's icon, name and version.
+priv fn ui_pippo(mut v: ui.View<UiMsg>, about: str, t: UiTheme) {
+    v.row("Pippo", ui.Box { gap: UI_L, pad: ui.Insets.xy(0.0, UI_L) }) { mut v =>
+        ui_mark(mut v, "icon", 48.0)
+        v.col("copy", ui.Box { gap: UI_XS }) { mut v =>
+            v.row("name", ui.Box { gap: UI_S, align: .End }) { mut v =>
+                ui_wordmark(mut v, "name", t.text)
+                // On the wordmark's baseline.
+                v.row("version", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.0 } }) { mut v =>
+                    ui_text(mut v, "text", "Version $APP_VERSION", .Hug, ui_body(), t.muted)
+                }
+            }
+            ui_text(mut v, "about", about, .Fill, ui_prose(), t.muted)
+        }
+    }
+}
+
+priv fn ui_update_words(m: UiModel) -> (str, str) {
+    let .Some(state) = m.release else { return ("Updates", "Looks for a newer version on GitHub once a day") }
+    let version = if m.offered is .Some(update) { update.version.clone() } else { "" }
+    match state {
+        .Checking => ("Checking for updates…", "Asking GitHub"),
+        .UpToDate => ("Up to date", "$APP_VERSION is the newest version"),
+        .NoReleases => ("No updates", "Nothing has been released yet"),
+        .Available(update) => ("Version ${update.version} is available", "${update.bytes / 1000000 + 1} MB to download"),
+        .Downloading { .. } => ("Downloading version $version", "${m.release_percent()}%"),
+        .Ready => ("Version $version is ready", "Restart pippo to install it"),
+        .Failed(why) => ("The update failed", match why {
+            .Offline => "Check your connection and try again",
+            .Invalid => "This release cannot be installed",
+            .Damaged => "The download was damaged",
+            .Unsaved => "The files could not be saved",
+            .Cancelled => "It was cancelled",
+        }),
+    }
+}
+
+priv fn ui_update_actions(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let .Some(state) = m.release else {
+        ui_button(mut v, "check", "Check for updates", t, t.text, .CheckUpdate)
+        return
+    }
+    match state {
+        .Checking => {},
+        .UpToDate | .NoReleases => ui_button(mut v, "again", "Check again", t, t.text, .CheckUpdate),
+        .Available(_) => ui_primary_button(mut v, "download", "Download", t, .DownloadUpdate),
+        .Downloading { .. } => ui_button(mut v, "cancel", "Cancel", t, t.text, .CancelUpdate),
+        .Ready => ui_primary_button(mut v, "restart", "Restart to update", t, .InstallUpdate),
+        .Failed(_) => ui_button(mut v, "retry", "Try again", t, t.text, .CheckUpdate),
+    }
+}
+
+priv struct UiCredit { name: str, part: str, licence: str }
+
+/// What pippo is made with, in columns.
+priv fn ui_credits(mut v: ui.View<UiMsg>, t: UiTheme) {
+    let credits: Vec<UiCredit> = [
+        UiCredit { name: "tinyasr", part: "Speech recognition", licence: "Apache 2.0" },
+        UiCredit { name: "Blood", part: "Language and interface", licence: "MIT" },
+        UiCredit { name: "Hex", part: "Parts of the design", licence: "MIT" },
+        UiCredit { name: "Rune", part: "Type scale", licence: "MIT" },
+        UiCredit { name: "Tabler Icons", part: "Icons", licence: "MIT" },
+        UiCredit { name: "Inter", part: "Typeface", licence: "OFL 1.1" },
+    ]
+    v.col("credits", ui.Box { gap: UI_XS }) { mut v =>
+        for credit in credits {
+            v.row(credit.name, ui.Box { gap: UI_M }) { mut v =>
+                ui_text(mut v, "name", credit.name, .Fixed { pt: 88.0 }, ui_body(), t.text)
+                ui_text(mut v, "part", credit.part, .Fill, ui_body(), t.muted)
+                ui_text(mut v, "licence", credit.licence, .Hug, ui_body(), t.muted)
+            }
+        }
+    }
+}
+
+/// Where the indicator shows, each place with a small picture of the screen.
+priv fn ui_places(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let places: Vec<Place> = [.Top, .Bottom, .Off]
+    v.row("places", ui.Box { w: if t.narrow() { .Fill } else { .Hug }, gap: UI_S }) { mut v =>
+        for place in places {
+            let label = match place { .Top => "Top", .Bottom => "Bottom", .Off => "Off" }
+            ui_tile(mut v, label, if t.narrow() { .Fill } else { .Fixed { pt: 96.0 } }, place == m.settings.place, t, .UsePlace(place)) { mut v =>
+                v.col("tile", ui.Box { gap: UI_S, align: .Center, pad: ui.Insets { left: UI_S, top: UI_M, right: UI_S, bottom: UI_S } }) { mut v =>
+                    let screen = v.style(ui.Style { bg: .Some(t.base), radius: 6.0, border_w: 1.0, border: .Some(t.border) })
+                    v.col("screen", ui.Box { style: screen, w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 40.0 }, align: .Center, justify: if place == .Top { .Start } else { .End }, pad: ui.Insets.all(6.0) }) { mut v =>
+                        if place != .Off {
+                            ui_box(mut v, "pill", .Fixed { pt: 24.0 }, .Fixed { pt: 6.0 }, t.text, 3.0)
+                        }
+                    }
+                    ui_text(mut v, "label", label, .Hug, ui_small(), t.text)
+                }
+            }
+        }
+    }
+}
+
+priv fn ui_other_audio(mut v: ui.View<UiMsg>, title: str, about: str, m: UiModel, t: UiTheme) {
+    let now = m.settings.others
+    ui_row(mut v, "others", title, about, t.muted, t) { mut v =>
+        ui_select(mut v, title, ui_others_label(now), m.menu == .Others, t, .Menu(.Others)) { mut v =>
+            let choices: Vec<Others> = [.Nothing, .Lower, .Mute]
+            for others in choices {
+                ui_choice(mut v, ui_others_label(others), ui_others_label(others), others == now, t, .UseOthers(others))
+            }
+        }
+    }
+    let lower = v.spring("lower-open", if now == .Lower { 1.0 } else { 0.0 }, motion.SWIFT)
+    if lower > 0.0 {
+        let part = v.style(ui.Style { opacity: lower, clip_children: true })
+        v.col("more", ui.Box { style: part, h: .Fixed { pt: 53.0 * lower } }) { mut v =>
+            ui_hline(mut v, "rule", t.line)
+            ui_row(mut v, "lower", "Lower to", "", t.muted, t) { mut v =>
+                ui_slider(mut v, "percent", "Lower to", m.settings.lower_to, t) { percent, done => .LowerTo { percent, done } }
+            }
+        }
+    }
+}
+
+priv fn ui_others_label(others: Others) -> str {
+    match others {
+        .Nothing => "Leave as it is",
+        .Lower => "Lower",
+        .Mute => "Mute",
+    }
+}
+
+priv fn ui_sound_label(kind: SoundKind) -> str {
+    match kind {
+        .Chime => "Chime",
+        .Wood => "Wood",
+        .Drop => "Drop",
+        .Tick => "Tick",
+    }
+}
+
+priv fn ui_letters_title(m: UiModel) -> str {
+    let codes = m.letter_languages()
+    if m.settings.auto || codes.is_empty() {
+        "Write other languages in English letters"
+    } else {
+        "Write ${speech_language_name(m.models, codes[0])} in English letters"
+    }
+}
+
+/// One switch for the language chosen; with Auto, a menu of those installed.
+priv fn ui_letters(mut v: ui.View<UiMsg>, key: str, title: str, about: str, m: UiModel, t: UiTheme) {
+    let codes = m.letter_languages()
+    let letters = m.settings.output.letters
+    if !m.settings.auto {
+        ui_switch_row(mut v, key, title, about, letters & letters_bit(codes[0]) != 0, t, .ToggleLetters(codes[0].clone()))
+        return
+    }
+    let chosen: Vec<str> = []
+    for code in codes {
+        if letters & letters_bit(code) != 0 {
+            chosen.push(speech_language_name(m.models, code))
+        }
+    }
+    let value = if chosen.is_empty() { "None" } else if chosen.len() == 1 { chosen[0].clone() } else { "${chosen.len()} languages" }
+    ui_row(mut v, key, title, about, t.muted, t) { mut v =>
+        ui_select(mut v, title, value, m.menu == .Letters, t, .Menu(.Letters)) { mut v =>
+            for code in codes {
+                ui_choice(mut v, code, speech_language_name(m.models, code), letters & letters_bit(code) != 0, t, .ToggleLetters(code.clone()))
+            }
+        }
+    }
+}
+
+/// Bars in the microphone's meter.
+priv const UI_METER: u64 = 20
+
+/// The microphones, above them a meter of what the one in use hears.
+priv fn ui_microphones(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let chosen = m.settings.microphone
+    let here = false
+    for mic in m.mics {
+        here = here || mic.id == chosen
+    }
+    let name = if chosen.is_empty() { "System default" } else if here { m.settings.microphone_name.clone() } else { "Not connected: ${m.settings.microphone_name}" }
+    ui_select(mut v, "Input", name, m.menu == .Microphone, t, .Menu(.Microphone)) { mut v => ui_mic_choices(m, t, mut v) }
+}
+
+/// A meter of what the microphone hears, and the microphones to choose from.
+pub fn ui_mic_choices(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    v.row("meter", ui.Box { h: .Fixed { pt: UI_CONTROL }, gap: 3.0, align: .Center, pad: ui.Insets.xy(UI_S, 0.0) }) { mut v =>
+        let lit = (m.mic_level * UI_METER.to_f32() + 0.5).to_u64()
+        for at in 0..UI_METER {
+            ui_box(mut v, "bar-$at", .Fill, .Fixed { pt: 6.0 }, if at < lit { t.accent } else { t.lit }, 2.0)
+        }
+    }
+    v.describe_label("Microphone level")
+    ui_mic_list(m, t, mut v)
+}
+
+/// The microphones to choose from.
+pub fn ui_mic_list(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let chosen = m.settings.microphone
+    ui_choice(mut v, "default", "System default", chosen.is_empty(), t, .UseMicrophone(""))
+    for mic in m.mics {
+        ui_choice(mut v, mic.id, mic.name, mic.id == chosen, t, .UseMicrophone(mic.id.clone()))
+    }
+}
+
+priv fn ui_keep_label(keep: Retention) -> str {
+    match keep {
+        .Off => "Off",
+        .Day => "1 day",
+        .Week => "7 days",
+        .Month => "30 days",
+        .Forever => "Forever",
+    }
+}
+
+priv fn ui_retention(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let now = m.settings.history
+    ui_select(mut v, "Keep for", ui_keep_label(now), m.menu == .Retention, t, .Menu(.Retention)) { mut v =>
+        let choices: Vec<Retention> = [.Off, .Day, .Week, .Month, .Forever]
+        for keep in choices {
+            ui_choice(mut v, ui_keep_label(keep), ui_keep_label(keep), keep == now, t, .Keep(keep))
+        }
+    }
+}
+
+/// Auto, then every language the installed models know.
+priv fn ui_language(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let auto = m.settings.auto
+    let now = m.config().speech
+    let value = if auto { "Auto" } else { speech_language_name(m.models, now.language) }
+    ui_select(mut v, "Language", value, m.menu == .Language, t, .Menu(.Language)) { mut v =>
+        ui_choice(mut v, "auto", "Auto", auto, t, .UseAuto)
+        let listed: Vec<str> = []
+        for turn in 0u64..2 {
+            for model in m.models {
+                if !model.installed || (model.file == now.model) != (turn == 0) {
+                    continue
+                }
+                for language in model.languages {
+                    if !listed.contains(language.code) {
+                        listed.push(language.code.clone())
+                        let speech = Speech { model: model.file.clone(), language: language.code.clone() }
+                        ui_choice(mut v, language.code, language.name, !auto && speech == now, t, .UseLanguage(speech.clone()))
+                    }
+                }
+            }
+        }
+    }
+}

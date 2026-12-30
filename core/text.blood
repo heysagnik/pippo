@@ -1,0 +1,156 @@
+namespace pippo
+
+/// The last paste the next one may continue. `revision` is the caller's input
+/// activity counter: it changes on typing, clicking or a focus change.
+pub struct TextContinuation {
+    priv previous: str = ""
+    priv revision: u64 = 0
+    priv live: bool = false
+}
+
+pub fn TextContinuation.new() -> TextContinuation { TextContinuation {} }
+
+/// Records a paste that reached the app; `inserted` is the joined text.
+pub fn TextContinuation.record(mut c: TextContinuation, revision: u64, inserted: str) {
+    c.previous = inserted.clone()
+    c.revision = revision
+    c.live = true
+}
+
+/// Ends the continuation (copy only, failed paste, Return sent).
+pub fn TextContinuation.clear(mut c: TextContinuation) {
+    c.previous = ""
+    c.live = false
+}
+
+/// The text to paste: `next` joined onto the previous paste when `revision`
+/// is unchanged, else `next` as it is.
+pub fn TextContinuation.join(c: TextContinuation, revision: u64, next: str) -> str {
+    if !c.live || c.revision != revision {
+        return next.clone()
+    }
+    text_join(c.previous, next)
+}
+
+priv fn text_join(previous: str, next: str) -> str {
+    let cased = text_initial_case(next, text_ends_sentence(previous))
+    let last: std.text.Char = 0
+    for ch in previous.chars() {
+        last = ch
+    }
+    for first in cased.chars() {
+        if previous.is_empty() || !text_needs_space(last, first) {
+            break
+        }
+        let out = " "
+        out.push(cased)
+        return out
+    }
+    cased
+}
+
+priv fn text_needs_space(last: std.text.Char, first: std.text.Char) -> bool {
+    if std.text.is_whitespace(last) || std.text.is_whitespace(first) {
+        return false
+    }
+    // ( [ { and the opening curly quote.
+    if last == '(' || last == '[' || last == '{' || last == 0x201C {
+        return false
+    }
+    if first == ',' || first == '.' || first == '?' || first == '!' || first == ';' || first == ':' {
+        return false
+    }
+    if first == ')' || first == ']' || first == '}' || first == 0x201D {
+        return false
+    }
+    !(text_is_wide_punct(last) || text_is_wide_punct(first) || (text_is_spaceless(last) && text_is_spaceless(first)))
+}
+
+/// Full-width and CJK punctuation.
+priv fn text_is_wide_punct(c: u32) -> bool {
+    (c >= 0x3001 && c <= 0x303F) || (c >= 0xFF01 && c <= 0xFF0F) || (c >= 0xFF1A && c <= 0xFF20)
+}
+
+/// Han and kana, which are written without spaces.
+priv fn text_is_spaceless(c: u32) -> bool {
+    (c >= 0x3040 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x3FFFF)
+}
+
+/// Quotes and brackets that may follow a sentence's end mark.
+priv fn text_is_closer(c: u32) -> bool {
+    c == '\'' || c == '"' || c == ')' || c == ']' || c == '}' || c == 0x201D || c == 0x2019 || c == 0xFF09 || (c >= 0x300D && c <= 0x3011 && c % 2 == 1)
+}
+
+priv fn text_ends_sentence(text: str) -> bool {
+    let ended = false
+    for c in text.trim().chars() {
+        if !text_is_closer(c) {
+            ended = c == '.' || c == '?' || c == '!' || c == 0x3002 || c == 0xFF1F || c == 0xFF01 || c == 0xFF1B || c == 0xFF1A
+        }
+    }
+    ended
+}
+
+/// Capitalizes the first letter after a sentence end; otherwise lowercases it
+/// only when it starts a listed clause word.
+priv fn text_initial_case(text: str, sentence_start: bool) -> str {
+    let at: u64 = 0
+    for c in text.chars() {
+        let width = text_width(c)
+        if std.text.is_alphabetic(c) {
+            let changed = c
+            if sentence_start {
+                changed = std.text.upper_char(c)
+            } else if c >= 'A' && c <= 'Z' && text_is_clause_word(text[at..]) {
+                changed = std.text.lower_char(c)
+            }
+            if changed == c {
+                break
+            }
+            let out = text[0..at].clone()
+            std.text.push_char(mut out, changed)
+            out.push(text[at + width..])
+            return out
+        }
+        at += width
+    }
+    text.clone()
+}
+
+priv fn text_width(c: u32) -> u64 {
+    if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+}
+
+/// English and French words that start a clause (Hex's lists).
+const TEXT_CLAUSE_WORDS: str = " a an and as because but for if nor or so the then though to when while yet alors avec car comme dans donc ensuite et lorsque mais ni ou où parce pour puis puisque quand que qui sans si sinon sur un une "
+
+/// Elided French forms ("Qu'il") that start a clause.
+const TEXT_ELIDED_WORDS: str = " qu lorsqu puisqu jusqu "
+
+/// Whether the word at the start of `rest` is a clause word, ignoring the
+/// case of its ASCII letters. All-caps words are acronyms, not clause words.
+priv fn text_is_clause_word(rest: str) -> bool {
+    let word = " "
+    let letters: u64 = 0
+    let elided = false
+    for c in rest.chars() {
+        if c == '\'' || c == 0x2019 {
+            elided = true
+            break
+        }
+        if !std.text.is_alphabetic(c) {
+            break
+        }
+        let upper = c >= 'A' && c <= 'Z'
+        if upper && letters > 0 {
+            return false
+        }
+        std.text.push_char(mut word, std.text.lower_char(c))
+        letters += 1
+    }
+    word.push(" ")
+    if elided {
+        return TEXT_ELIDED_WORDS.contains(word)
+    }
+    TEXT_CLAUSE_WORDS.contains(word)
+}

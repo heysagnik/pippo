@@ -1,0 +1,14 @@
+namespace pippo
+
+// Gujarati to Latin letters, spelled the way it is typed in chat.
+
+/// Words the rules would misspell. Keys carry no nukta.
+priv const GUJARATI_WORDS: str = " છે=che છો=cho છું=chu છીએ=chie નથી=nathi શું=shu કેમ=kem હું=hu તું=tu તમે=tame અમે=ame આપણે=aapne મને=mane તને=tane માં=ma ના=na ની=ni નું=nu નો=no ને=ne થી=thi પણ=pan અને=ane બહુ=bahu ક્યાં=kya અહીં=ahi આજે=aaje કાલે=kale ઠીક=theek સારું=saru હા=ha મજામાં=majama ગુજરાત=Gujarat ગુજરાતી=Gujarati "
+
+/// English words in Gujarati spelling.
+priv const GUJARATI_LOANS: str = " ઓફિસ=office મીટિંગ=meeting કોલ=call મેસેજ=message ઈમેલ=email ફોન=phone મોબાઈલ=mobile લેપટોપ=laptop કમ્પ્યુટર=computer ટાઈમ=time પ્લીઝ=please સોરી=sorry થેન્ક=thank થેન્ક્સ=thanks ઓકે=okay હેલો=hello બાય=bye પ્રોજેક્ટ=project રિપોર્ટ=report ફાઈલ=file લિંક=link ગ્રુપ=group ટીમ=team મેનેજર=manager સ્કૂલ=school કોલેજ=college ક્લાસ=class એક્ઝામ=exam ટેસ્ટ=test ડોક્ટર=doctor હોસ્પિટલ=hospital ટ્રેન=train બસ=bus ટિકિટ=ticket સ્ટેશન=station માર્કેટ=market ઓનલાઈન=online ઓર્ડર=order પેમેન્ટ=payment બેંક=bank એકાઉન્ટ=account પાસવર્ડ=password અપડેટ=update ડાઉનલોડ=download અપલોડ=upload ઈન્ટરનેટ=internet વીડિયો=video ફોટો=photo ગેમ=game મૂવી=movie પાર્ટી=party વીકેન્ડ=weekend સન્ડે=Sunday મન્ડે=Monday પ્લાન=plan કેન્સલ=cancel કન્ફર્મ=confirm ચેક=check સેન્ડ=send શેર=share સ્ટાર્ટ=start પ્રોબ્લેમ=problem ફ્રી=free બિઝી=busy લેટ=late સર=sir "
+
+/// `text` with its Gujarati words, digits and full stops in Latin script.
+pub fn gujarati_text(text: str) -> str {
+    indic_text(text, .Gujarati, GUJARATI_WORDS, GUJARATI_LOANS, "માં=ma|થી=thi|ને=ne|નો=no|ની=ni|નું=nu|ના=na")
+}

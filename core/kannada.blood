@@ -1,0 +1,14 @@
+namespace pippo
+
+// Kannada to Latin letters, spelled the way it is typed in chat.
+
+priv const KANNADA_WORDS: str = " ನಾನು=naanu ನೀನು=neenu ನೀವು=neevu ಏನು=enu ಹೇಗೆ=hege ಹೇಗಿದ್ದೀರಾ=hegiddira ಇದೆ=ide ಇಲ್ಲ=illa ಹೌದು=haudu ತುಂಬಾ=thumba ಚೆನ್ನಾಗಿ=chennagi ಧನ್ಯವಾದ=dhanyavada ಕನ್ನಡ=kannada ಬೆಂಗಳೂರು=Bengaluru "
+
+priv const KANNADA_LOANS: str = " ಆಫೀಸ್=office ಆಫೀಸು=office ಮೀಟಿಂಗ್=meeting ಕಾಲ್=call ಮೆಸೇಜ್=message ಇಮೇಲ್=email ಮೇಲ್=mail ಫೋನ್=phone ಮೊಬೈಲ್=mobile ಲ್ಯಾಪ್ಟಾಪ್=laptop ಕಂಪ್ಯೂಟರ್=computer ಟೈಮ್=time ಪ್ಲೀಸ್=please ಸಾರಿ=sorry ಥ್ಯಾಂಕ್ಸ್=thanks ಓಕೆ=okay ಹಲೋ=hello ಹಾಯ್=hi ಬೈ=bye ಪ್ರಾಜೆಕ್ಟ್=project ರಿಪೋರ್ಟ್=report ಫೈಲ್=file ಲಿಂಕ್=link ಗ್ರೂಪ್=group ಟೀಮ್=team ಮ್ಯಾನೇಜರ್=manager ಸ್ಕೂಲ್=school ಕಾಲೇಜ್=college ಕಾಲೇಜು=college ಕ್ಲಾಸ್=class ಡಾಕ್ಟರ್=doctor ಟ್ರೈನ್=train ಬಸ್=bus ಟಿಕೆಟ್=ticket ಆನ್ಲೈನ್=online ಆರ್ಡರ್=order ಬ್ಯಾಂಕ್=bank ಅಪ್ಡೇಟ್=update ವೀಡಿಯೊ=video ಫೋಟೋ=photo ಮೂವಿ=movie ಪಾರ್ಟಿ=party ಲಂಚ್=lunch ಡಿನ್ನರ್=dinner ಪ್ಲಾನ್=plan ಕ್ಯಾನ್ಸಲ್=cancel ಚೆಕ್=check ಸೆಂಡ್=send ಫ್ರೀ=free ಬ್ಯುಸಿ=busy ಲೇಟ್=late ಸರ್=sir "
+
+priv const KANNADA_ENDINGS: str = "ಿನಲ್ಲಿ=alli|ನಲ್ಲಿ=alli|ಲ್ಲಿ=alli|ಿಗೆ=ge|ಗೆ=ge|ುಗಳು=galu|ಗಳು=galu"
+
+/// `text` with its Kannada words and digits in Latin script.
+pub fn kannada_text(text: str) -> str {
+    drav_text(Drav { base: 0x0C80, words: KANNADA_WORDS.clone(), loans: KANNADA_LOANS.clone(), endings: KANNADA_ENDINGS.clone() }, text)
+}

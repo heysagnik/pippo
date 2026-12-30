@@ -1,0 +1,83 @@
+namespace pippo
+
+test "history survives a save and load" {
+    provide { std.sys.MemFs } {
+        let h = History.load("/p/history.json", 0, .Week)
+        h.add(1000, Heard { text: "Hello there" }, "notepad.exe", .Week)
+        h.add(2000, Heard { text: "Ship it" }, "Code.exe", .Week)
+        h.save("/p/history.json")?
+        let back = History.load("/p/history.json", 3000, .Week)
+        assert back.entries.len() == 2
+        assert back.entries[0].text == "Hello there"
+        assert back.entries[1].app == "Code.exe"
+        back.add(4000, Heard { text: "third" }, "x", .Week)
+        assert back.entries[2].id == 3
+    }
+}
+
+test "retention drops old entries" {
+    provide { std.sys.MemFs } {
+        let h = History.load("/h.json", 0, .Week)
+        h.add(0, Heard { text: "old" }, "a", .Week)
+        h.add(7 * HISTORY_DAY_MS, Heard { text: "edge" }, "a", .Week)
+        assert h.entries.len() == 2
+        h.add(7 * HISTORY_DAY_MS + 1, Heard { text: "new" }, "a", .Week)
+        assert h.entries.len() == 2
+        h.prune(100 * HISTORY_DAY_MS, .Forever)
+        assert h.entries.len() == 2
+        h.add(100 * HISTORY_DAY_MS, Heard { text: "unseen" }, "a", .Off)
+        assert h.entries.is_empty()
+    }
+}
+
+test "search, delete and clear" {
+    provide { std.sys.MemFs } {
+        let h = History.load("/h.json", 0, .Week)
+        h.add(1, Heard { text: "Hello World" }, "notepad.exe", .Week)
+        h.add(2, Heard { text: "other" }, "Code.exe", .Week)
+        assert h.search("WORLD").len() == 1
+        assert h.search("code")[0] == 2
+        assert h.search("")[0] == 2
+        assert h.search("absent").is_empty()
+        h.delete(1)
+        assert h.entries.len() == 1
+        h.clear()
+        assert h.entries.is_empty()
+    }
+}
+
+test "a bad history file is kept aside before saving" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/h.json", "not json")?
+        let h = History.load("/h.json", 0, .Week)
+        assert h.entries.is_empty()
+        h.save("/h.json")?
+        h.save("/h.json")?
+        assert std.sys.Fs.read_text("/h.json.bad-1")? == "not json"
+        assert !std.sys.Fs.exists("/h.json.bad-2")?
+    }
+}
+
+test "recordings go with their entries" {
+    provide { std.sys.MemFs } {
+        let h = History.load("/h.json", 0, .Week)
+        h.add(1, Heard { text: "a", language: "hi", clip: "1.wav" }, "x", .Week)
+        h.add(2, Heard { text: "b", clip: "2.wav" }, "x", .Week)
+        h.save("/h.json")?
+        let back = History.load("/h.json", 3, .Week)
+        assert back.entries[0].language == "hi"
+        back.delete(1)
+        assert back.dropped == ["1.wav"]
+        back.prune(100 * HISTORY_DAY_MS, .Week)
+        assert back.dropped == ["1.wav", "2.wav"]
+    }
+}
+
+test "history from before languages were kept still loads" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/h.json", "{\"entries\":[{\"id\":4,\"at_ms\":1,\"text\":\"old\",\"app\":\"x\"}]}")?
+        let h = History.load("/h.json", 2, .Week)
+        assert h.entries[0].language == ""
+        assert h.entries[0].text == "old"
+    }
+}

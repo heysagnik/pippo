@@ -1,0 +1,57 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag matches the version in the program
+        shell: pwsh
+        run: |
+          $version = "$env:GITHUB_REF_NAME".Substring(1)
+          foreach ($pair in @(@('package.blood', "version: `"$version`""), @('update/release.blood', "APP_VERSION: str = `"$version`""))) {
+              if (-not (Select-String -Path $pair[0] -SimpleMatch $pair[1] -Quiet)) { throw "$($pair[0]) is not at $version" }
+          }
+
+      - name: Install Blood and Rust
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://blood-lang.org/install.ps1 -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
+          & "$env:RUNNER_TEMP\install-blood.ps1" -Version 0.0.26 -NoPathUpdate
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File $env:GITHUB_PATH -Append
+          "C:\Program Files\LLVM\bin" | Out-File $env:GITHUB_PATH -Append
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+
+      - name: Build and test
+        shell: pwsh
+        run: |
+          ./scripts/setup.ps1
+          blood check
+          if ($LASTEXITCODE) { throw 'check failed' }
+          blood test --all-reaching
+          if ($LASTEXITCODE) { throw 'tests failed' }
+          blood build pippo.main -o pippo.exe
+          if ($LASTEXITCODE) { throw 'build failed' }
+
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory dist, bundle\assets\fonts | Out-Null
+          Copy-Item pippo.exe, assets\fonts\* dist
+          Copy-Item pippo.exe bundle
+          Copy-Item assets\fonts\* bundle\assets\fonts
+          $sums = Get-ChildItem dist | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLower())  $($_.Name)" }
+          Set-Content dist\SHA256SUMS $sums
+          Compress-Archive bundle\* dist\pippo-windows-x64.zip
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist).FullName --verify-tag --generate-notes
+          if ($LASTEXITCODE) { throw 'release failed' }

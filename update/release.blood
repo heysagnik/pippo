@@ -1,0 +1,159 @@
+namespace pippo
+
+// What a GitHub release says, and whether it is worth installing.
+
+/// The version of this build; the same as in package.blood.
+pub const APP_VERSION: str = "0.1.0"
+
+pub const UPDATE_LATEST: str = "https://api.github.com/repos/heysagnik/pippo/releases/latest"
+priv const UPDATE_ASSETS: str = "https://github.com/heysagnik/pippo/releases/download/"
+pub const UPDATE_SUMS: str = "SHA256SUMS"
+pub const UPDATE_EXE: str = "pippo.exe"
+
+@derive(Eq, Show, std.Json)
+pub struct UpdateAsset {
+    pub name: str
+    pub size: u64
+    pub browser_download_url: str
+}
+
+@derive(std.Json)
+priv struct ReleaseReply {
+    tag_name: str
+    body: Option<str>
+    assets: Vec<UpdateAsset>
+}
+
+/// A release that has everything an installation needs.
+@derive(Eq, Show)
+pub struct Update {
+    pub version: str
+    pub notes: str
+    /// Size of all its downloads.
+    pub bytes: u64
+    pub assets: Vec<UpdateAsset>
+}
+
+pub struct UpdateSum {
+    pub name: str
+    pub sha256: str
+}
+
+priv struct Semver {
+    core: Vec<u64>
+    pre: Vec<str>
+}
+
+priv fn semver_parse(text: str) -> Option<Semver> {
+    let bare = if text.starts_with("v") { text[1..text.len()].clone() } else { text.clone() }
+    let release = bare.split("+")[0].clone()
+    let parts = release.split("-")
+    let core: Vec<u64> = []
+    for number in parts[0].split(".") {
+        let value: Option<u64> = try std.num.parse_u64(number)
+        let .Some(known) = value else { return .None }
+        core.push(known)
+    }
+    if core.len() != 3 {
+        return .None
+    }
+    let pre: Vec<str> = []
+    if parts.len() > 1 {
+        let tail = release[parts[0].len() + 1..release.len()].clone()
+        for part in tail.split(".") {
+            pre.push(part.clone())
+        }
+    }
+    .Some(Semver { core, pre })
+}
+
+/// Numbers order by value and come before words.
+priv fn semver_part_newer(a: str, b: str) -> bool {
+    let left: Option<u64> = try std.num.parse_u64(a)
+    let right: Option<u64> = try std.num.parse_u64(b)
+    match left {
+        .Some(x) => match right {
+            .Some(y) => x > y,
+            .None => false,
+        },
+        .None => right.is_some() || a > b,
+    }
+}
+
+/// Whether `candidate` is a later semantic version than `current`; false if either is none.
+pub fn version_newer(candidate: str, current: str) -> bool {
+    let .Some(a) = semver_parse(candidate) else { return false }
+    let .Some(b) = semver_parse(current) else { return false }
+    for at in 0u64..3 {
+        if a.core[at] != b.core[at] {
+            return a.core[at] > b.core[at]
+        }
+    }
+    if a.pre.is_empty() || b.pre.is_empty() {
+        return a.pre.is_empty() && !b.pre.is_empty()
+    }
+    for at in 0u64..std.num.min<u64>(a.pre.len(), b.pre.len()) {
+        if a.pre[at] != b.pre[at] {
+            return semver_part_newer(a.pre[at], b.pre[at])
+        }
+    }
+    a.pre.len() > b.pre.len()
+}
+
+/// The release in GitHub's reply; none if the reply is not usable.
+pub fn release_parse(reply: str) -> Option<Update> {
+    let .Ok(release) = try std.json.decode<ReleaseReply>(reply) else { return .None }
+    if semver_parse(release.tag_name) is .None {
+        return .None
+    }
+    let bytes: u64 = 0
+    let has_sums = false
+    let has_exe = false
+    for asset in release.assets {
+        if !asset.browser_download_url.starts_with(UPDATE_ASSETS) {
+            return .None
+        }
+        if asset.name == UPDATE_SUMS {
+            has_sums = true
+        }
+        if asset.name == UPDATE_EXE {
+            has_exe = true
+        }
+        bytes += asset.size
+    }
+    if !has_sums || !has_exe {
+        return .None
+    }
+    let version = if release.tag_name.starts_with("v") { release.tag_name[1..release.tag_name.len()].clone() } else { release.tag_name.clone() }
+    .Some(Update { version, notes: release.body.clone() ?? "", bytes, assets: release.assets.clone() })
+}
+
+/// The files of a release and their hashes, from `sha256sum` output. None unless
+/// every name is a plain file name and the program is among them.
+pub fn sums_parse(text: str) -> Option<Vec<UpdateSum>> {
+    let sums: Vec<UpdateSum> = []
+    let has_exe = false
+    for line in text.lines() {
+        let row = line.trim()
+        if row.is_empty() {
+            continue
+        }
+        let fields = row.split(" ")
+        let name = fields[fields.len() - 1].replace("*", "")
+        if fields.len() < 2 || fields[0].len() != 64 || name.is_empty() || name.starts_with(".") || name.contains("/") || name.contains("\\") || name.contains(":") {
+            return .None
+        }
+        if name == UPDATE_EXE {
+            has_exe = true
+        }
+        sums.push(UpdateSum { name, sha256: fields[0].clone() })
+    }
+    if has_exe { .Some(sums) } else { .None }
+}
+
+pub fn update_verify(bytes: [u8], sha256: str) -> bool {
+    let wanted = std.bytes.Bytes.new()
+    let _ = wanted.push_hex_decoded(sha256) ?? 0
+    let found = std.crypto.sha256(bytes)
+    wanted.view_of() == found[..]
+}

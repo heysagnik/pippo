@@ -1,0 +1,234 @@
+namespace pippo
+
+// The dialogs over the settings pages.
+
+/// A dialog's state, and how far it has opened, 0 to 1.
+@derive(Copy)
+priv struct UiOpening {
+    open: bool
+    shown: f32
+}
+
+priv fn ui_opening(mut v: ui.View<UiMsg>, name: str, open: bool) -> UiOpening {
+    UiOpening { open, shown: v.spring(name, if open { 1.0 } else { 0.0 }, motion.SWIFT) }
+}
+
+/// The height left for a dialog's list beside a line of controls.
+priv fn ui_list_room(room: f32, t: UiTheme) -> f32 { room - UI_CONTROL - t.pad() }
+
+/// About how many lines `text` takes in `width`, rather one more than one less.
+priv fn ui_lines(mut v: ui.View<UiMsg>, text: str, font: ui.Font, width: f32) -> f32 {
+    let long = v.measure_text(text, font)
+    if long <= width { 1.0 } else { std.f32.ceil(1.15 * long / width) }
+}
+
+/// A dialog over the window; Escape sends `close`. `body` gets the height left for it.
+priv fn ui_sheet(mut v: ui.View<UiMsg>, at: UiOpening, key: str, title: str, help: str, error: str, t: UiTheme, move close: UiMsg, body: |mut ui.View<UiMsg>, f32| -> ()) {
+    let scrim = v.style(ui.Style { bg: .Some(t.scrim.scale_alpha(ui.clamp01(at.shown))), overlay: true, blocks_input: at.open })
+    v.col(key, ui.Box { style: scrim, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        if at.open {
+            v.key(.Escape, ui.Mods {}, close.clone())
+        }
+        let sheet = v.style(ui.Style {
+            bg: .Some(t.raised), radius: UI_R_CARD, border_w: 1.0, border: .Some(t.line), overlay: true,
+            shadow_blur: 40.0, shadow_dy: 16.0, shadow_alpha: 0.25, opacity: ui_solid(at.shown), scale: 0.96 + 0.04 * at.shown,
+        })
+        let inner = t.sheet() - 2.0 * t.pad()
+        let intro = UI_CONTROL + UI_XS + UI_PROSE_LINE * ui_lines(mut v, help, ui_prose(), inner) + if error.is_empty() { 0.0 } else { UI_XS + UI_PROSE_LINE * ui_lines(mut v, error, ui_prose(), inner) }
+        v.col("sheet", ui.Box { style: sheet, w: .Fixed { pt: t.sheet() }, gap: t.pad(), pad: ui.Insets.all(t.pad()) }) { mut v =>
+            v.col("intro", ui.Box { gap: UI_XS }) { mut v =>
+                v.row("head", ui.Box { align: .Center }) { mut v =>
+                    ui_text(mut v, "title", title, .Fill, ui_display(), t.text)
+                    ui_icon_button(mut v, "close", .X, "Close", t, close.clone())
+                }
+                ui_text(mut v, "help", help, .Fill, ui_prose(), t.muted)
+                if !error.is_empty() {
+                    ui_text(mut v, "error", error, .Fill, ui_prose(), t.danger)
+                }
+            }
+            body(mut v, t.place.height - 2.0 * UI_L - 3.0 * t.pad() - intro)
+        }
+    }
+}
+
+/// The look of a card in a dialog.
+priv fn ui_inset(mut v: ui.View<UiMsg>, t: UiTheme, opacity: f32) -> ui.StyleId {
+    v.style(ui.Style { radius: UI_R_OPTION, border_w: 1.0, border: .Some(t.line), opacity })
+}
+
+priv fn ui_sounds(m: UiModel, at: UiOpening, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let sounds = m.settings.sounds
+    ui_sheet(mut v, at, "sounds", "Dictation sounds", "Mark where dictation starts and stops", m.error, t, .Sounds(false)) { mut v, _room =>
+        let on = v.spring("sounds-on", if sounds.on { 1.0 } else { 0.0 }, motion.SWIFT)
+        let part = 0.4 + 0.6 * ui.clamp01(on)
+        v.col("body", ui.Box { gap: UI_M }) { mut v =>
+            let card = ui_inset(mut v, t, 1.0)
+            v.col("card", ui.Box { style: card, pad: ui.Insets.xy(UI_M, 0.0) }) { mut v =>
+                ui_switch_row(mut v, "on", "Play sounds", "", sounds.on, t, .ToggleSounds)
+                ui_hline(mut v, "rule", t.line)
+                let dim = v.style(ui.Style { opacity: part })
+                v.col("dim", ui.Box { style: dim }) { mut v =>
+                    ui_row(mut v, "volume", "Volume", "", t.muted, t) { mut v =>
+                        ui_slider(mut v, "percent", "Volume", sounds.volume, t) { percent, done => .Volume { percent, done } }
+                    }
+                }
+            }
+            let list = ui_inset(mut v, t, part)
+            v.col("kinds", ui.Box { style: list, pad: ui.Insets.all(UI_XS) }) { mut v =>
+                let kinds: Vec<SoundKind> = [.Chime, .Wood, .Drop, .Tick]
+                for kind in kinds {
+                    ui_sound(mut v, kind, kind == sounds.kind, t)
+                }
+            }
+        }
+    }
+}
+
+/// A sound, played and chosen by a click.
+priv fn ui_sound(mut v: ui.View<UiMsg>, kind: SoundKind, chosen: bool, t: UiTheme) {
+    let label = ui_sound_label(kind)
+    let touch = ui_touch(mut v, label, t)
+    let style = v.style(ui.Style { radius: UI_R_OPTION - UI_XS, bg: .Some(touch.tint(t)) })
+    v.row(label, ui.Box { style, h: .Fixed { pt: 36.0 }, gap: UI_M, align: .Center, pad: ui.Insets.xy(UI_S, 0.0) }) { mut v =>
+        ui_icon(mut v, "play", .PlayerPlay, t.muted)
+        ui_text(mut v, "name", label, .Fill, if chosen { ui_strong() } else { ui_body() }, t.text)
+        if chosen {
+            ui_icon(mut v, "check", .Check, t.accent)
+        }
+    }
+    v.on_click(.UseSound(kind))
+    v.describe_label(if chosen { "$label, chosen" } else { label })
+}
+
+priv fn ui_models(m: UiModel, at: UiOpening, t: UiTheme, mut v: ui.View<UiMsg>) {
+    ui_sheet(mut v, at, "models", "Speech model", "They run on this computer. Pick one that knows your languages.", m.error, t, .Models(false)) { mut v, room =>
+        ui_search(mut v, "Search languages", m.models_query, t) { move text => .SearchModels(text) }
+        v.scroll("list", ui.Box { gap: t.pad(), max_h: ui_list_room(room, t) }) { mut v =>
+            let here = ui_model_group(m, true, "On this computer", t, mut v)
+            let there = ui_model_group(m, false, "Available to download", t, mut v)
+            if !here && !there {
+                ui_text(mut v, "none", "No model speaks that", .Fill, ui_body(), t.muted)
+            }
+        }
+    }
+}
+
+/// The models found that are, or are not, installed; false when there are none.
+priv fn ui_model_group(m: UiModel, installed: bool, title: str, t: UiTheme, mut v: ui.View<UiMsg>) -> bool {
+    let found: Vec<u64> = []
+    for at in 0..m.models.len() {
+        if m.models[at].installed == installed && m.models[at].matches(m.models_query) {
+            found.push(at)
+        }
+    }
+    if found.is_empty() {
+        return false
+    }
+    v.col(title, ui.Box {}) { mut v =>
+        ui_text(mut v, "title", title, .Fill, ui_body(), t.muted)
+        for at in found {
+            if at != found[0] {
+                ui_hline(mut v, "rule-$at", t.line)
+            }
+            ui_model_row(m, at, t, mut v)
+        }
+    }
+    true
+}
+
+priv fn ui_model_row(m: UiModel, at: u64, t: UiTheme, mut v: ui.View<UiMsg>) {
+    let model = m.models[at]
+    let chosen = !m.settings.auto && m.config().speech.model == model.file
+    let loading = chosen && m.settings.speech.model != model.file
+    let fetching = m.download is .Some(download) && download.model == .Some(at)
+    let size = model.size()
+    let detail = if fetching {
+        "Downloading $size · ${m.download_percent()}%"
+    } else if loading {
+        "$size · Loading…"
+    } else if chosen {
+        "$size · In use"
+    } else if m.settings.auto && model.installed {
+        "$size · Used by Auto"
+    } else {
+        size
+    }
+    ui_row(mut v, "model-$at", model.title(), detail, t.muted, t) { mut v =>
+        v.row("actions", ui.Box { w: .Hug, gap: UI_S, align: .Center }) { mut v =>
+            if fetching {
+                ui_button(mut v, "cancel", "Cancel", t, t.text, .CancelDownload)
+            } else if model.installed && !chosen {
+                if m.settings.speech.model != model.file {
+                    ui_icon_button(mut v, "delete", .Trash, "Delete model", t, .DeleteModel(at))
+                }
+                ui_button(mut v, "use", "Use", t, t.text, .UseModel(at))
+            } else if !model.installed && m.download is .None {
+                ui_button(mut v, "download", "Download", t, t.text, .Download(at))
+            }
+        }
+    }
+}
+
+/// Most dictations drawn at once; search reaches the rest.
+priv const UI_ROWS: u64 = 100
+
+priv fn ui_past(m: UiModel, at: UiOpening, t: UiTheme, mut v: ui.View<UiMsg>, now_ms: u64) {
+    let help = if m.settings.history == .Off { "History is off, so new dictations are not kept" } else { "Kept on this computer only" }
+    ui_sheet(mut v, at, "past", "Past dictations", help, m.error, t, .Past(false)) { mut v, room =>
+        ui_search(mut v, "Search dictations", m.query, t) { move text => .Search(text) }
+        let found = m.history.search(m.query)
+        v.scroll("list", ui.Box { gap: UI_S, max_h: ui_list_room(room, t) }) { mut v =>
+            if found.is_empty() {
+                ui_text(mut v, "none", if m.history.entries.is_empty() { "No dictations yet" } else { "No dictations match" }, .Fill, ui_body(), t.muted)
+            } else {
+                v.col("entries", ui.Box {}) { mut v =>
+                    let drawn: u64 = 0
+                    let row = m.history.entries.len()
+                    // Both lists run newest first.
+                    while row > 0 && drawn < found.len() && drawn < UI_ROWS {
+                        row -= 1
+                        if m.history.entries[row].id != found[drawn] {
+                            continue
+                        }
+                        if drawn > 0 {
+                            ui_hline(mut v, "rule-${found[drawn]}", t.line)
+                        }
+                        drawn += 1
+                        ui_past_row(m, mut v, m.history.entries[row], t, now_ms)
+                    }
+                }
+            }
+            if found.len() > UI_ROWS {
+                ui_text(mut v, "more", "Showing the newest $UI_ROWS. Search to find older ones.", .Fill, ui_small(), t.muted)
+            }
+        }
+    }
+}
+
+priv fn ui_past_row(m: UiModel, mut v: ui.View<UiMsg>, entry: HistoryEntry, t: UiTheme, now_ms: u64) {
+    let id = entry.id
+    // The rows under a deleted one move up; while searching they change at once.
+    let style = v.style(ui.Style { animate: m.query.is_empty(), transition: .Curve(motion.SWIFT.enter) })
+    v.row("entry-$id", ui.Box { style, gap: UI_M, pad: ui.Insets.xy(0.0, UI_M) }) { mut v =>
+        v.col("copy", ui.Box { gap: UI_XS }) { mut v =>
+            ui_text(mut v, "text", entry.text, .Fill, ui_prose(), t.text)
+            let facts: Vec<str> = []
+            if !entry.app.is_empty() {
+                facts.push(entry.app.clone())
+            }
+            let language = speech_language_name(m.models, entry.language)
+            if !language.is_empty() {
+                facts.push(language)
+            }
+            facts.push(if m.rehearing == id { "Transcribing…" } else { ui_age(entry.at_ms, now_ms) })
+            ui_text(mut v, "facts", std.text.join(facts, " · "), .Fill, ui_small(), t.muted)
+        }
+        v.row("actions", ui.Box { w: .Hug }) { mut v =>
+            if !entry.clip.is_empty() {
+                ui_icon_button(mut v, "again", .RotateClockwise, "Transcribe again", t, .Rehear(id))
+            }
+            ui_icon_button(mut v, "copy", .Copy, "Copy", t, .Copy(id))
+            ui_icon_button(mut v, "delete", .Trash, "Delete", t, .Delete(id))
+        }
+    }
+}

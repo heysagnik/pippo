@@ -1,0 +1,241 @@
+namespace pippo
+
+priv struct FakeDesk {
+    now: u64 = 1000
+    keys: Vec<KeyEvent>
+    held: Vec<u32>
+    modifiers_held: bool = false
+    mouse: u64 = 0
+    front: u64 = 1
+    elevated: bool = false
+    send_ok: bool = true
+    seq: u32 = 10
+    clipboard: str = "user"
+    saved: str = ""
+    snapshots: u64 = 0
+    pastes: Vec<str>
+    armed: u32 = 0
+    mic: bool = false
+    mic_fails: bool = false
+    mic_refuses: bool = false
+    samples: u64 = 0
+    queue_cap: u64 = 4
+    jobs: Vec<AsrJob>
+    done: Vec<AsrDone>
+    delivered: Vec<str>
+    bound: Shortcut = Shortcut {}
+    capturing: bool = false
+    escape: bool = false
+    recorded: RecorderStep = .None
+    sounds: Vec<bool>
+    others: Others = .Nothing
+    listening: bool = false
+    /// What asking about the control gives.
+    secret: bool = false
+    slow: bool = false
+    gone: bool = false
+    terminal: bool = false
+    caret: Option<(str, str, str)> = .None
+    armed_field: bool = false
+    asking_caret: bool = false
+    asks: u64 = 0
+    other_presses: u64 = 0
+    /// Keys translated to characters.
+    typed: u64 = 0
+    corrected: Vec<Correction>
+}
+
+priv fn fake_desk() -> FakeDesk { FakeDesk { keys: [], held: [], pastes: [], jobs: [], done: [], delivered: [], sounds: [], corrected: [] } }
+
+priv fn fake_io(mut d: FakeDesk, call: DeskCall) -> DeskReply {
+    match call {
+        .Now => .Num(d.now),
+        .Rehook => .Unit,
+        .NextKey => .Key((try d.keys.remove(0)).ok()),
+        .KeysDropped => .Num(0),
+        .MousePresses => .Num(d.mouse + d.other_presses),
+        .OtherPresses => .Num(d.other_presses),
+        .ArmMask { vk } => {
+            d.armed = vk
+            .Unit
+        },
+        .KeyDown { vk } => .Flag(d.held.contains(vk)),
+        .Bind { slot, shortcut } => {
+            if slot == .Dictation {
+                d.bound = shortcut
+            }
+            .Unit
+        },
+        .TakeEscape { on } => {
+            d.escape = on
+            .Unit
+        },
+        .Capture { on } => {
+            d.capturing = on
+            .Unit
+        },
+        .Recorded { step, .. } => {
+            d.recorded = step.clone()
+            .Unit
+        },
+        .ModifiersHeld => .Flag(d.modifiers_held),
+        .SendPaste => {
+            if d.send_ok {
+                d.pastes.push(d.clipboard.clone())
+            }
+            .Flag(d.send_ok)
+        },
+        .Foreground => .Num(d.front),
+        .Window { .. } => .Window(PasteWindow { terminal: d.terminal }),
+        .WindowElevated { .. } => .Flag(d.elevated),
+        .FocusWindow { .. } => .Flag(true),
+        .ClipboardSeq => .Num(d.seq.to_u64()),
+        .ClipboardSnapshot => {
+            d.saved = d.clipboard.clone()
+            d.snapshots += 1
+            .Flag(true)
+        },
+        .ClipboardSet { text } => {
+            d.clipboard = text.clone()
+            d.seq += 1
+            .Num(d.seq.to_u64())
+        },
+        .ClipboardRestore { expected_seq } => {
+            if d.seq == expected_seq {
+                d.clipboard = d.saved.clone()
+                d.seq += 1
+            }
+            .Unit
+        },
+        .Sound { ending, .. } => {
+            d.sounds.push(ending)
+            .Unit
+        },
+        .Quiet { others, .. } => {
+            d.others = others
+            .Unit
+        },
+        .Listening { on } => {
+            d.listening = on
+            .Unit
+        },
+        .MicOpen => {
+            d.mic = !d.mic_refuses
+            d.mic_fails = false
+            .Flag(d.mic)
+        },
+        .MicClose => {
+            d.mic = false
+            d.samples = 0
+            .Unit
+        },
+        .MicFailed => .Flag(d.mic_fails),
+        .MicRead => {
+            let n: u64 = if d.samples < 480 { d.samples } else { 480 }
+            d.samples -= n
+            let samples: Vec<f32> = []
+            for i in 0..n {
+                // A square wave: loud, with no DC offset.
+                samples.push(if i % 2 == 0 { 0.5 } else { -0.5 })
+            }
+            .Audio { samples, end_ms: d.now }
+        },
+        .Submit { job } => {
+            if d.jobs.len() >= d.queue_cap {
+                .Flag(false)
+            } else {
+                d.jobs.push(job.clone())
+                .Flag(true)
+            }
+        },
+        .Poll => .Done((try d.done.remove(0)).ok()),
+        .FieldLook { .. } => {
+            d.armed_field = true
+            d.asking_caret = false
+            .Unit
+        },
+        .FieldCaret { .. } => {
+            d.asking_caret = true
+            d.asks += 1
+            .Unit
+        },
+        .FieldDrop => {
+            d.armed_field = false
+            .Unit
+        },
+        .FieldTake => .Field(if d.slow {
+            .Busy
+        } else if d.gone || d.secret {
+            .Gone
+        } else if !d.asking_caret {
+            .Clear
+        } else if d.caret is .Some((before, selected, after)) {
+            .Caret { before: before.clone(), selected: selected.clone(), after: after.clone() }
+        } else {
+            .NoCaret
+        }),
+        // Letters and the space, by their key codes.
+        .KeyChar { vk, shift, .. } => {
+            d.typed += 1
+            .Num(if vk == 32 { 32 } else if vk >= 65 && vk <= 90 { (if shift { vk } else { vk + 32 }).to_u64() } else { 0 })
+        },
+        .Corrected { corrections } => {
+            for correction in corrections {
+                d.corrected.push(correction.clone())
+            }
+            .Unit
+        },
+        .Delivered { heard, .. } => {
+            d.delivered.push(heard.text.clone())
+            .Unit
+        },
+    }
+}
+
+priv fn start(mut d: FakeDesk) -> App { App.new({ c => fake_io(mut d, c) }, Settings {}, "") }
+
+priv fn key(mut d: FakeDesk, vk: u32, down: bool) {
+    d.held.retain { k => k != vk }
+    if down {
+        d.held.push(vk)
+    }
+    d.keys.push(KeyEvent { vk, scan: 0, down, injected_by_us: false, at_ms: d.now })
+}
+
+priv fn speak(mut d: FakeDesk, ms: u64) { d.samples += ms * APP_SAMPLES_PER_MS }
+
+priv fn user_copies(mut d: FakeDesk, text: str) {
+    d.clipboard = text.clone()
+    d.seq += 1
+}
+
+priv fn run(mut app: App, mut d: FakeDesk, ms: u64) {
+    app.tick { c => fake_io(mut d, c) }
+    for _ in 0..ms / 10 {
+        d.now += 10
+        app.tick { c => fake_io(mut d, c) }
+    }
+}
+
+/// Holds Left Alt for 600 ms of speech, then lets the tail pass.
+priv fn dictate(mut app: App, mut d: FakeDesk) {
+    key(mut d, HOTKEY_VK, true)
+    run(mut app, mut d, 10)
+    speak(mut d, 600)
+    run(mut app, mut d, 600)
+    key(mut d, HOTKEY_VK, false)
+    run(mut app, mut d, 300)
+}
+
+priv fn answer(mut d: FakeDesk, text: str) -> u64 {
+    let found = (try d.jobs.remove(0)).ok()
+    let .Some(job) = move found else { return 0 }
+    d.done.push(AsrDone { job: job.job, ok: true, heard: Heard { text: text.clone() } })
+    job.audio.len()
+}
+
+priv fn tap(mut app: App, mut d: FakeDesk) {
+    key(mut d, HOTKEY_VK, true)
+    key(mut d, HOTKEY_VK, false)
+    run(mut app, mut d, 20)
+}

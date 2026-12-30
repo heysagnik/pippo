@@ -1,0 +1,343 @@
+namespace pippo
+
+// Shared by Tamil, Telugu, Kannada and Malayalam to Latin letters. Their Unicode
+// blocks are laid out alike, so a sign is known by its offset from the block.
+
+/// One language: its block, the words the rules would misspell (English loans
+/// included) and the case endings an English loan takes.
+priv struct Drav {
+    base: u32
+    words: str
+    loans: str
+    endings: str
+}
+
+priv fn drav_text(lang: Drav, text: str) -> str {
+    let out = ""
+    let word: Vec<u32> = []
+    for c in text.chars() {
+        let code: u32 = c
+        if (code >= lang.base && code < lang.base + 0x80 && !(code >= lang.base + 0x66 && code <= lang.base + 0x6F)) || code == 0x200C || code == 0x200D {
+            drav_add(lang.base, mut word, code)
+            continue
+        }
+        drav_flush(lang, mut out, mut word)
+        if code >= lang.base + 0x66 && code <= lang.base + 0x6F {
+            out.push("${code - lang.base - 0x66}")
+        } else if code == 0x0964 || code == 0x0965 {
+            out = out.trim_end().clone()
+            out.push(".")
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    drav_flush(lang, mut out, mut word)
+    out
+}
+
+/// Adds a sign, joining two-part vowels, turning old-style Malayalam chillus
+/// into their single letters and dropping joiners.
+priv fn drav_add(base: u32, mut word: Vec<u32>, c: u32) {
+    if c == 0x200D && base == 0x0D00 && word.len() > 1 && word[word.len() - 1] == 0x0D4D {
+        let chillu: u32 = match word[word.len() - 2] {
+            0x0D23 => 0x0D7A,
+            0x0D28 => 0x0D7B,
+            0x0D30 => 0x0D7C,
+            0x0D32 => 0x0D7D,
+            0x0D33 => 0x0D7E,
+            0x0D15 => 0x0D7F,
+            _ => 0,
+        }
+        if chillu != 0 {
+            word.truncate(word.len() - 2)
+            word.push(chillu)
+        }
+        return
+    }
+    if c == 0x200C || c == 0x200D {
+        return
+    }
+    if !word.is_empty() && c >= base + 0x3E && c <= base + 0x57 {
+        let last = word.len() - 1
+        let first = word[last] - base
+        let joined: u32 = match (first, c - base) {
+            (0x46, 0x3E) => 0x4A,
+            (0x47, 0x3E) => 0x4B,
+            (0x46, 0x57) => 0x4C,
+            (0x46, 0x56) => 0x48,
+            (0x46, 0x55) => 0x47,
+            (0x46, 0x42) => 0x4A,
+            (0x4A, 0x55) => 0x4B,
+            (0x3F, 0x55) => 0x40,
+            _ => 0,
+        }
+        if joined != 0 && word[last] >= base {
+            word[last] = base + joined
+            return
+        }
+    }
+    word.push(c)
+}
+
+priv fn drav_flush(lang: Drav, mut out: str, mut word: Vec<u32>) {
+    if word.is_empty() {
+        return
+    }
+    let written = ""
+    for c in word {
+        std.text.push_char(mut written, std.text.Char(c))
+    }
+    out.push(indic_known(lang.words, written) ?? indic_known(lang.loans, written) ?? drav_loan(lang, written) ?? drav_spell(lang.base, word))
+    word.clear()
+}
+
+/// word's final virama with a vowel, so the stem is also tried with it.
+priv fn drav_loan(lang: Drav, word: str) -> Option<str> {
+    for entry in lang.endings.split("|") {
+        let pair = entry.split("=")
+        if !word.ends_with(pair[0]) {
+            continue
+        }
+        let stem = word[0..word.len() - pair[0].len()].clone()
+        let found = indic_known(lang.loans, stem)
+        if found.is_none() {
+            std.text.push_char(mut stem, std.text.Char(lang.base + 0x4D))
+            found = indic_known(lang.loans, stem)
+        }
+        if found is .Some(english) {
+            return .Some("$english ${pair[1]}")
+        }
+    }
+    .None
+}
+
+/// A consonant with its vowel, or a vowel on its own.
+priv struct DravPart {
+    /// Offset of the consonant; 0 for a vowel on its own or a chillu.
+    letter: u32 = 0
+    /// Offset of the vowel; 0 for the inherent "a".
+    vowel: u32 = 0
+    bare: bool = false
+    /// Joined to the consonant before it by a virama.
+    joined: bool = false
+    anusvara: bool = false
+    visarga: bool = false
+    chillu: str = ""
+}
+
+priv fn drav_parse(base: u32, word: Vec<u32>) -> Vec<DravPart> {
+    let out: Vec<DravPart> = []
+    for c in word {
+        let at = c - base
+        if base == 0x0D00 && at >= 0x7A && at <= 0x7F {
+            let chillu = match at {
+                0x7A | 0x7B => "n",
+                0x7C => "r",
+                0x7D | 0x7E => "l",
+                _ => "k",
+            }
+            out.push(DravPart { chillu, bare: true })
+        } else if at >= 0x15 && at <= 0x39 {
+            let joined = !out.is_empty() && out[out.len() - 1].bare && out[out.len() - 1].chillu.is_empty()
+            out.push(DravPart { letter: at, joined })
+        } else if at >= 0x05 && at <= 0x14 {
+            out.push(DravPart { vowel: at })
+        } else if at == 0x03 && base == 0x0B80 {
+            out.push(DravPart { letter: 0x03, bare: true })
+        } else if !out.is_empty() {
+            let last = out.len() - 1
+            if at >= 0x3E && at <= 0x4C {
+                out[last].vowel = at
+            } else if at == 0x57 {
+                out[last].vowel = 0x4C
+            } else if at == 0x4D {
+                out[last].bare = true
+            } else if at == 0x02 || at == 0x01 {
+                out[last].anusvara = true
+            } else if at == 0x03 {
+                out[last].visarga = true
+            }
+        }
+    }
+    out
+}
+
+priv fn drav_plain(letter: u32) -> str {
+    match letter {
+        0x15 => "k",
+        0x16 => "kh",
+        0x17 => "g",
+        0x18 => "gh",
+        0x19 => "ng",
+        0x1A => "ch",
+        0x1B => "chh",
+        0x1C => "j",
+        0x1D => "jh",
+        0x1E => "nj",
+        0x1F => "t",
+        0x20 => "th",
+        0x21 => "d",
+        0x22 => "dh",
+        0x23 | 0x28 | 0x29 => "n",
+        0x24 | 0x25 => "th",
+        0x26 => "d",
+        0x27 => "dh",
+        0x2A => "p",
+        0x2B => "ph",
+        0x2C => "b",
+        0x2D => "bh",
+        0x2E => "m",
+        0x2F => "y",
+        0x30 | 0x31 => "r",
+        0x32 | 0x33 => "l",
+        0x34 => "zh",
+        0x35 => "v",
+        0x36 | 0x37 => "sh",
+        0x38 => "s",
+        0x39 => "h",
+        _ => "",
+    }
+}
+
+priv fn drav_is_nasal(letter: u32) -> bool {
+    letter == 0x19 || letter == 0x1E || letter == 0x23 || letter == 0x28 || letter == 0x29 || letter == 0x2E
+}
+
+/// The consonant of `parts[at]` as its neighbours make it sound.
+priv fn drav_sound(base: u32, parts: Vec<DravPart>, at: u64) -> str {
+    let part = parts[at]
+    let c = part.letter
+    let previous = if part.joined { parts[at - 1].letter } else { 0 }
+    let next = if at + 1 < parts.len() && parts[at + 1].joined { parts[at + 1].letter } else { 0 }
+    let tamil = base == 0x0B80
+    let malayalam = base == 0x0D00
+    // The first half of a doubled "th", "ch" or "sh" is not written twice.
+    let doubled = next == c || (c == 0x1A && next == 0x1B) || (c == 0x24 && next == 0x25)
+    if doubled {
+        if c == 0x24 || c == 0x36 || c == 0x37 {
+            return ""
+        }
+        if c == 0x1A {
+            return if tamil || malayalam { "" } else { "c" }
+        }
+        if c == 0x1E {
+            return ""
+        }
+    }
+    if malayalam {
+        if c == 0x31 && (next == 0x31 || previous == 0x31) {
+            return "t"
+        }
+        if c == 0x31 && previous == 0x28 {
+            return "t"
+        }
+        if c == 0x19 && (next == 0x19 || next == 0x15) {
+            return "n"
+        }
+        if c == 0x19 && previous == 0x19 {
+            return "g"
+        }
+        if c == 0x1F {
+            return if previous == 0x1F || next == 0x1F { "t" } else { "d" }
+        }
+    }
+    if c == 0x19 && (next == 0x15 || next == 0x17) {
+        return "n"
+    }
+    if c == 0x1E && (next == 0x1A || next == 0x1C) {
+        return "n"
+    }
+    if !tamil {
+        return drav_plain(c)
+    }
+    // Tamil writes voiced and unvoiced sounds with one letter; place tells them
+    // apart.
+    if c == 0x03 {
+        return if at + 1 < parts.len() && parts[at + 1].letter == 0x2A { "" } else { "h" }
+    }
+    if c == 0x2A && at > 0 && parts[at - 1].letter == 0x03 {
+        return "f"
+    }
+    let double = previous == c || next == c
+    let nasal = at > 0 && parts[at - 1].bare && drav_is_nasal(parts[at - 1].letter)
+    let medial = at > 0 && !parts[at - 1].bare
+    if c == 0x15 {
+        return if !double && (nasal || medial) { "g" } else { "k" }
+    }
+    if c == 0x1A {
+        if previous == 0x1A {
+            return "ch"
+        }
+        return if nasal { "j" } else { "s" }
+    }
+    if c == 0x1F {
+        return if double { "t" } else if nasal || medial { "d" } else { "t" }
+    }
+    if c == 0x24 {
+        return if previous == 0x24 || at == 0 { "th" } else { "dh" }
+    }
+    if c == 0x2A {
+        return if nasal && previous != 0x2E { "b" } else if previous == 0x2E { "b" } else { "p" }
+    }
+    if c == 0x31 {
+        if previous == 0x29 {
+            return "dr"
+        }
+        if next == 0x31 {
+            return "t"
+        }
+    }
+    drav_plain(c)
+}
+
+/// Long vowels double only in a first syllable that the word goes on after:
+/// "naan", "neenga", but "amma" and "illa".
+priv fn drav_vowel(parts: Vec<DravPart>, at: u64) -> str {
+    let part = parts[at]
+    let long = at == 0 && parts.len() > 1
+    match part.vowel {
+        0 | 0x05 => "a",
+        0x06 | 0x3E => if long { "aa" } else { "a" },
+        0x07 | 0x3F => "i",
+        0x08 | 0x40 => if long { "ee" } else { "i" },
+        0x09 | 0x41 => "u",
+        0x0A | 0x42 => if long { "oo" } else { "u" },
+        0x0B | 0x43 => "ru",
+        0x0E | 0x0F | 0x46 | 0x47 => "e",
+        0x10 | 0x48 => "ai",
+        0x12 | 0x13 | 0x4A | 0x4B => "o",
+        0x14 | 0x4C => "au",
+        _ => "",
+    }
+}
+
+priv fn drav_spell(base: u32, word: Vec<u32>) -> str {
+    let parts = drav_parse(base, word)
+    let out = ""
+    for at in 0..parts.len() {
+        let part = parts[at]
+        if !part.chillu.is_empty() {
+            out.push(part.chillu)
+            continue
+        }
+        if part.letter != 0 {
+            out.push(drav_sound(base, parts, at))
+        }
+        // Malayalam says a final virama as a short "u": "athu".
+        if base == 0x0D00 && part.bare && at + 1 == parts.len() && !part.anusvara {
+            out.push("u")
+        }
+        if !part.bare {
+            out.push(drav_vowel(parts, at))
+        }
+        if part.anusvara {
+            let next = if at + 1 < parts.len() { parts[at + 1].letter } else { 0 }
+            let labial = next >= 0x2A && next <= 0x2E
+            out.push(if base == 0x0D00 || labial || at + 1 == parts.len() { "m" } else { "n" })
+        }
+        if part.visarga {
+            out.push("h")
+        }
+    }
+    out
+}

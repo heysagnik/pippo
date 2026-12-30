@@ -1,0 +1,25 @@
+namespace pippo
+
+priv fn asr_words(batches: [str]) -> str fails { std.json.Bad } {
+    let out = ""
+    for batch in batches {
+        asr_append_words(mut out, batch)?
+    }
+    out
+}
+
+test "pieces are spaced across batches unless joined" {
+    let batches: Vec<str> = ["[{\"text\":\"Hello,\",\"start\":0.5,\"end\":0.9}]", "[{\"text\":\"world\"},{\"text\":\"!\",\"join\":true}]"]
+    assert (try asr_words(batches.view_of())).ok() == .Some("Hello, world!")
+}
+
+test "empty and malformed batches" {
+    let empty: Vec<str> = ["[]"]
+    assert (try asr_words(empty.view_of())).ok() == .Some("")
+    let bad: Vec<str> = ["[{\"text\":"]
+    assert (try asr_words(bad.view_of())).is_err()
+}
+
+test "terms skip blank and replacement lines" {
+    assert asr_terms("rizz\n\n teh => the \nKubectl\n") == "rizz, Kubectl"
+}

@@ -1,0 +1,87 @@
+namespace pippo
+
+priv const TEST_BASE: str = "https://github.com/heysagnik/pippo/releases/download/v9.0.0/"
+
+priv fn test_release(tag: str) -> str {
+    "{\"tag_name\":\"$tag\",\"body\":\"notes\",\"draft\":false,\"assets\":[{\"name\":\"pippo.exe\",\"size\":3,\"browser_download_url\":\"${TEST_BASE}pippo.exe\"},{\"name\":\"SHA256SUMS\",\"size\":76,\"browser_download_url\":\"${TEST_BASE}SHA256SUMS\"}]}"
+}
+
+priv fn test_sha(text: str) -> str {
+    let plain = std.bytes.of_str(text)
+    let hash = std.crypto.sha256(plain.view_of())
+    let hex = std.bytes.Bytes.new()
+    for byte in hash {
+        hex.push_hex(byte.to_u64(), 2, .Lower)
+    }
+    hex.to_str() ?? ""
+}
+
+priv fn test_serve(url: str, path: str, sha256: str) -> i32 needs { std.sys.Fs } {
+    let body = if url == UPDATE_LATEST { test_release("v9.0.0") } else if url.ends_with(UPDATE_SUMS) { "$sha256  pippo.exe\n" } else { "new" }
+    let .Ok(_) = try std.sys.write_text(path, body) else { return 3 }
+    0
+}
+
+test "versions order as semver says" {
+    assert version_newer("v0.2.0", "0.1.0")
+    assert version_newer("0.10.0", "0.9.9")
+    assert version_newer("1.0.0", "1.0.0-rc.1")
+    assert version_newer("1.0.0-rc.10", "1.0.0-rc.2")
+    assert version_newer("1.0.0-beta", "1.0.0-1")
+    assert version_newer("1.0.0-rc.1.1", "1.0.0-rc.1")
+    assert !version_newer("1.0.0-rc.1", "1.0.0")
+    assert !version_newer("v0.1.0+7", "0.1.0")
+    assert !version_newer("latest", "0.1.0")
+    assert !version_newer("1.0", "0.1.0")
+}
+
+test "a release is read only when it can be installed" {
+    let .Some(update) = release_parse(test_release("v9.0.0")) else {
+        assert false
+        return
+    }
+    assert update.version == "9.0.0"
+    assert update.notes == "notes"
+    assert update.bytes == 79
+    assert release_parse(test_release("nightly")) is .None
+    assert release_parse(test_release("v9.0.0").replace(UPDATE_SUMS, "other")) is .None
+    assert release_parse(test_release("v9.0.0").replace("https://github.com/", "http://github.com/")) is .None
+    assert release_parse("{}") is .None
+}
+
+test "a checksum list names only plain files, the program among them" {
+    let hash = test_sha("new")
+    let .Some(sums) = sums_parse("$hash *pippo.exe\r\n$hash  InterVariable.ttf\n") else {
+        assert false
+        return
+    }
+    assert sums.len() == 2
+    assert sums[0].name == "pippo.exe"
+    assert sums_parse("$hash  InterVariable.ttf") is .None
+    assert sums_parse("$hash  pippo.exe\n$hash  ..\\evil.dll") is .None
+    assert sums_parse("abc  pippo.exe") is .None
+}
+
+test "check reports what GitHub says" {
+    provide { std.sys.MemFs } {
+        assert update_check("/p", { _, _ => 4 }) == .NoReleases
+        assert update_check("/p", { _, _ => 1 }) == .Failed(.Offline)
+        let state = update_check("/p", { url, path => test_serve(url, path, "") })
+        assert state is .Available(_)
+    }
+}
+
+test "a download is staged only when its hash is right" {
+    provide { std.sys.MemFs } {
+        let .Some(update) = release_parse(test_release("v9.0.0")) else {
+        assert false
+        return
+    }
+        let wrong = test_sha("something else")
+        assert update_download("/p", update, { url, path => test_serve(url, path, wrong) }) == .Failed(.Damaged)
+        assert !std.sys.Fs.exists("${update_staged("/p")}\\pippo.exe")?
+        let right = test_sha("new")
+        assert update_download("/p", update, { url, path => test_serve(url, path, right) }) == .Ready
+        assert std.sys.Fs.read_text("${update_staged("/p")}\\pippo.exe")? == "new"
+    }
+}

@@ -1,0 +1,318 @@
+namespace pippo
+
+// The main thread: the window loop, fed by the dictation thread through `events`.
+
+/// How often old dictations are looked for.
+priv const UI_PRUNE_NS: u64 = 60000000000
+/// How soon a report from the dictation thread is picked up.
+priv const UI_WAIT_MS: u64 = 30
+/// Turns come this often while the indicator animates.
+priv const UI_FRAME_MS: u64 = 4
+/// Gap between the overlay window and the edge of the work area, in points.
+priv const UI_HUD_GAP: f32 = 24.0
+// Its window holds a GPU device but takes about 0.2 s to make, so it is kept this
+// long for the next dictation.
+priv const UI_HUD_KEEP_NS: u64 = 25000000000
+// Memory is given back this long after the last window closed.
+priv const UI_TRIM_NS: u64 = 1000000000
+
+priv fn ui_unix_ms() -> u64 needs { std.sys.Clock } {
+    (std.time.wall_ns() / 1000000).to_u64()
+}
+
+priv fn ui_shell(m: UiModel, mut sh: ui.app.Shell<UiWin, UiMsg>) {
+    if m.open {
+        sh.window_with(.Main, "pippo", ui.app.WindowSpec {
+            kind: .Standard {
+                initial_size: ui.Size { w: if m.setup is .Some(_) { UI_SETUP_W } else { UI_WINDOW_W }, h: std.num.min<f32>(UI_WINDOW_H, m.tallest) },
+                min: .Some(ui.Size { w: UI_WINDOW_MIN_W, h: std.num.min<f32>(UI_WINDOW_MIN_H, m.tallest) }),
+                close: .Ask,
+                visible: m.open,
+            },
+            capacity: 4096,
+            theme: if m.dark { .Dark } else { .Light },
+            motion: if m.still { .Instant } else { .Full },
+        })
+        sh.on_close(.Hide)
+    }
+    if m.hud_window {
+        sh.window_with(.Hud, "pippo overlay", ui.app.WindowSpec {
+            kind: .OverlayHud {
+                size: ui.Size { w: UI_HUD_W, h: UI_HUD_H },
+                ignores_mouse: true,
+                visible: m.hud_shown > 0.0,
+            },
+            motion: if m.still { .Instant } else { .Full },
+        })
+    }
+}
+
+/// Loads the fonts that sit in assets\fonts beside the program.
+priv fn ui_fonts(mut r: ui.app.Runner<UiWin, UiMsg>) needs { NativeHost, ui.WindowHost } {
+    let buffer = Vec.filled<u8>(1024, 0)
+    let len = NativeHost.exe_dir(mut buffer.items.slice_mut(0, 1024)).to_u64()
+    let folder = "${std.text.from_utf8_slice(buffer.view_of()[0..len]) ?? "."}\\assets\\fonts"
+    r.font(UI_FACE_REGULAR, "$folder\\InterVariable.ttf", 0)
+    r.font(UI_FACE_MEDIUM, "$folder\\InterVariable.ttf", 1)
+}
+
+priv fn ui_list_mics() -> Vec<UiMic> needs { NativeHost } {
+    let buffer = Vec.filled<u8>(16384, 0)
+    let len = NativeHost.mics(mut buffer.items.slice_mut(0, 16384)).to_u64()
+    ui_mics(std.text.from_utf8_slice(buffer.view_of()[0..len]) ?? "")
+}
+
+/// Why the microphone runs outside a recording: bit 0 to be ready, bit 1 for the
+/// meter on screen.
+priv fn ui_mic_use(m: UiModel) -> u32 {
+    let ready: u32 = if m.settings.mic_ready && m.listening { 1 } else { 0 }
+    let meter: u32 = if m.metering() { 2 } else { 0 }
+    ready | meter
+}
+
+priv fn ui_choose_mic(settings: Settings) needs { NativeHost } {
+    provide { std.mem.Arena } {
+        NativeHost.mic_choose(std.ffi.CStr.from_str(settings.microphone) ?? c"", if settings.avoid_bluetooth { 1 } else { 0 })
+    }
+}
+
+/// Applies one message; true means the app should exit.
+priv fn ui_apply(mut m: UiModel, move msg: UiMsg, configs: std.sync.Channel<AsrConfig>, orders: std.sync.Channel<DriveOrder>, fetches: std.sync.Channel<SpeechFile>, again: std.sync.Channel<AsrAgain>, updates: std.sync.Channel<UpdateOrder>) -> bool needs { NativeHost, std.sys.Fs, std.sys.Clock } {
+    let was_recording = m.recording
+    let before = m.settings.clone()
+    let metering = m.metering()
+    let mic_use = ui_mic_use(m)
+    let effect = m.update(move msg, ui_unix_ms())
+    if m.recording != was_recording {
+        let _ = orders.try_send(if m.recording is .Some(slot) { .Record(slot) } else { .Rest })
+    }
+    if m.settings != before {
+        ui_choose_mic(m.settings)
+        let _ = orders.try_send(.Apply(m.settings.clone()))
+    }
+    if m.metering() && !metering {
+        m.mics = ui_list_mics()
+        m.mic_level = 0.0
+    }
+    if ui_mic_use(m) != mic_use {
+        NativeHost.mic_keep(ui_mic_use(m))
+    }
+    match move effect {
+        .None => {},
+        .Configure => {
+            let _ = configs.try_send(m.config())
+        },
+        .Copy(text) => {
+            let bytes = std.bytes.of_str(text)
+            let _ = NativeHost.clipboard_set(bytes.view_of())
+        },
+        .Open(target) => {
+            let bytes = std.bytes.of_str(target)
+            m.error = if NativeHost.open(bytes.view_of()) != 0 { "" } else { "Windows could not open that." }
+        },
+        .Rehear(order) => {
+            let _ = again.try_send(order.clone())
+        },
+        .Fetch(order) => {
+            NativeHost.download_begin()
+            let _ = fetches.try_send(order.clone())
+        },
+        .CancelFetch => NativeHost.download_cancel(),
+        .Update(order) => {
+            NativeHost.update_begin()
+            let _ = updates.try_send(order.clone())
+        },
+        .CancelUpdate => NativeHost.update_cancel(),
+        .Install => {
+            NativeHost.update_request()
+            return true
+        },
+        .Listen(on) => {
+            let _ = orders.try_send(.Listen(on))
+        },
+        .Sound => NativeHost.sound(host_sound(m.settings.sounds.kind), 0, m.settings.sounds.volume),
+        .Login(on) => {
+            let saved = NativeHost.login_set(if on { 1 } else { 0 }) != 0
+            m.login = NativeHost.login_get() != 0
+            m.error = if saved { "" } else { "Windows did not save that." }
+        },
+        .Quit => return true,
+    }
+    false
+}
+
+/// Puts the overlay at the top or bottom centre of the screen the pointer is on.
+priv fn ui_place_hud(mut w: ui.Window, place: Place) needs { ui.WindowHost } {
+    let .Some(display) = w.display_at_pointer() else { return }
+    let area = display.visible.to_array()
+    let y = if place == .Top { area[1] + UI_HUD_GAP } else { area[1] + area[3] - UI_HUD_H - UI_HUD_GAP }
+    let _ = w.set_panel_origin(area[0] + (area[2] - UI_HUD_W) / 2.0, y)
+}
+
+/// Notes the settings window's control that the pointer holds down, and where a
+/// menu opened from the one in use has room.
+priv fn ui_watch_controls(mut r: ui.app.Runner<UiWin, UiMsg>, mut m: UiModel) {
+    let .Some(at) = r.find_slot(.Main) else { return }
+    let taken = r.take_slot(at)
+    let .Some(slot) = move taken else { return }
+    let held = slot.session.scene.pressed()
+    let used = if held == ui.NO_KEY { slot.session.scene.focused() } else { held }
+    if m.menu == .None && slot.session.scene.rect_of(used) is .Some(rect) {
+        let below = slot.session.scene.vp().h - rect.y - rect.h - UI_L
+        let above = rect.y - UI_L
+        m.menu_up = below < UI_MENU_H && above > below
+        m.menu_h = std.num.min<f32>(UI_MENU_H, if m.menu_up { above } else { below })
+    }
+    r.restore_slot(at, move slot)
+    if held != m.held {
+        m.held = held
+        r.invalidate(.Main)
+    }
+}
+
+/// Runs the windows until Quit. Changes go out on
+/// `configs` and `orders`, models to download on `fetches`, and recordings to
+/// transcribe once more on `again`. The updater takes `updates` and reports on `states`.
+pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Channel<AsrConfig>, orders: std.sync.Channel<DriveOrder>, fetches: std.sync.Channel<SpeechFile>, again: std.sync.Channel<AsrAgain>, updates: std.sync.Channel<UpdateOrder>, states: std.sync.Channel<UpdateState>) needs { NativeHost, ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    let m = UiModel.load(folder, ui_unix_ms())
+    m.settle_speech()
+    if m.setup is .None {
+        m.speech_next = .Some(m.settings.speech.clone())
+    }
+    m.dark = NativeHost.dark_mode() != 0
+    m.still = NativeHost.still() != 0
+    m.open = NativeHost.at_login() == 0 || m.setup is .Some(_)
+    m.login = NativeHost.login_get() != 0
+    m.tallest = NativeHost.work_height().to_f32()
+    m.mics = ui_list_mics()
+    ui_choose_mic(m.settings)
+    NativeHost.mic_keep(ui_mic_use(m))
+    defer NativeHost.mic_keep(0)
+    let _ = configs.try_send(m.config())
+    let r = ui.app.Runner.open<UiWin, UiMsg>()
+    defer r.close()
+    ui_fonts(mut r)
+    r.set_quit_policy(.Explicit)
+    r.set_idle_wait_ms(UI_WAIT_MS)
+    // Turns left until a reopened window exists and can be brought forward.
+    let raise: u64 = 0
+    let dressed = false
+    let hud_until_ns: u64 = 0
+    let trim_at_ns: Option<u64> = .None
+    // The overlay window exists only while it shows, and is placed once made.
+    let placed = false
+    let frame_ns = r.now_ns()
+    let pruned_ns = frame_ns
+    m.check_at_ns = frame_ns + UI_FIRST_CHECK_NS
+    while (r.next(mut m, ui_shell, { win, m, mut v => ui_draw(win, m, mut v, ui_unix_ms()) }) { mut m, move msg, mut cmds =>
+        if ui_apply(mut m, move msg, configs, orders, fetches, again, updates) {
+            cmds.quit()
+        }
+    }) {
+        if NativeHost.take_theme() != 0 {
+            dressed = false
+            m.dark = NativeHost.dark_mode() != 0
+            r.invalidate_all()
+        }
+        if !dressed && m.open {
+            dressed = NativeHost.dress_window(ui_base(m.dark), if m.dark { 1 } else { 0 }) != 0
+        }
+        if raise > 0 {
+            raise -= 1
+            if raise == 0 {
+                NativeHost.raise()
+            }
+        }
+        loop {
+            let waiting = events.try_recv()
+            let .Ok(msg) = move waiting else { break }
+            if msg is .Open {
+                dressed = false
+                raise = 2
+                m.dark = NativeHost.dark_mode() != 0
+                m.still = NativeHost.still() != 0
+            }
+            if msg is .Level { .. } && m.overlay != .Listening {
+                continue
+            }
+            if msg is .Show(.Listening) {
+                dressed = false
+                m.dark = NativeHost.dark_mode() != 0
+                m.still = NativeHost.still() != 0
+                m.wave = UiWave.new()
+            }
+            if ui_apply(mut m, move msg, configs, orders, fetches, again, updates) {
+                r.request_quit()
+            }
+            r.invalidate_all()
+        }
+        loop {
+            let waiting = states.try_recv()
+            let .Ok(state) = move waiting else { break }
+            let _ = ui_apply(mut m, .Release(move state), configs, orders, fetches, again, updates)
+            r.invalidate(.Main)
+        }
+        if m.check_due(r.now_ns()) {
+            NativeHost.update_begin()
+            let _ = updates.try_send(.Check)
+        }
+        if m.release is .Some(.Downloading { .. }) {
+            let received = NativeHost.update_received()
+            if received != m.release_bytes {
+                m.release_bytes = received
+                r.invalidate(.Main)
+            }
+        }
+        if m.download is .Some(_) {
+            let received = NativeHost.download_received()
+            if received != m.fetched_bytes {
+                m.fetched_bytes = received
+                r.invalidate(.Main)
+            }
+        }
+        ui_watch_controls(mut r, mut m)
+        let now_ns = r.now_ns()
+        if now_ns - pruned_ns > UI_PRUNE_NS {
+            pruned_ns = now_ns
+            m.prune(ui_unix_ms())
+        }
+        // The indicator moves between reports.
+        let animating = m.hud_shown > 0.0
+        m.advance_hud((now_ns - frame_ns).to_f32() / 1000000000.0)
+        animating = animating || m.hud_shown > 0.0
+        if m.hud_shown > 0.0 {
+            m.hud_window = true
+            hud_until_ns = now_ns + UI_HUD_KEEP_NS
+        } else {
+            placed = false
+            m.hud_window = m.hud_window && now_ns < hud_until_ns
+        }
+        if m.open || m.hud_window {
+            trim_at_ns = .Some(now_ns + UI_TRIM_NS)
+        } else if trim_at_ns is .Some(at) && now_ns >= at {
+            trim_at_ns = .None
+            NativeHost.trim()
+        }
+        r.set_idle_wait_ms(if animating { UI_FRAME_MS } else { UI_WAIT_MS })
+        if animating {
+            let pixels: u64 = 0
+            let _ = r.with_window(.Hud) { mut w => pixels = w.pixel_size().w.to_u64() }
+            if pixels > 0 {
+                if !placed {
+                    let _ = r.with_window(.Hud) { mut w => ui_place_hud(mut w, m.settings.place) }
+                    placed = true
+                }
+                m.hud_scale = pixels.to_f32() / UI_HUD_W
+            }
+            if m.overlay == .Listening {
+                m.wave.advance((now_ns - frame_ns).to_f32() / 1000000000.0)
+            }
+            r.invalidate(.Hud)
+        }
+        if ui_mic_use(m) & 2 != 0 {
+            m.mic_level = ui_follow(m.mic_level, ui_loudness(NativeHost.mic_level()), (now_ns - frame_ns).to_f32() / 1000000000.0)
+            r.invalidate(.Main)
+        }
+        frame_ns = now_ns
+    }
+}

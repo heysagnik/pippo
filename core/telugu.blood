@@ -1,0 +1,14 @@
+namespace pippo
+
+// Telugu to Latin letters, spelled the way it is typed in chat.
+
+priv const TELUGU_WORDS: str = " నేను=nenu నువ్వు=nuvvu మీరు=meeru ఏంటి=enti ఎలా=ela ఉన్నారు=unnaru ఉంది=undi లేదు=ledu అవును=avunu చాలా=chala బాగా=baga ధన్యవాదాలు=dhanyavadalu తెలుగు=telugu హైదరాబాద్=Hyderabad "
+
+priv const TELUGU_LOANS: str = " ఆఫీస్=office ఆఫీసు=office మీటింగ్=meeting కాల్=call మెసేజ్=message ఈమెయిల్=email మెయిల్=mail ఫోన్=phone మొబైల్=mobile ల్యాప్టాప్=laptop ల్యాప్టాప్=laptop కంప్యూటర్=computer టైమ్=time టైం=time ప్లీజ్=please సారీ=sorry థాంక్స్=thanks థ్యాంక్స్=thanks ఓకే=okay హలో=hello హాయ్=hi బై=bye ప్రాజెక్ట్=project రిపోర్ట్=report ఫైల్=file లింక్=link గ్రూప్=group టీమ్=team టీం=team మేనేజర్=manager స్కూల్=school కాలేజ్=college కాలేజీ=college క్లాస్=class డాక్టర్=doctor ట్రైన్=train బస్=bus బస్సు=bus టికెట్=ticket ఆన్లైన్=online ఆన్లైన్=online ఆర్డర్=order బ్యాంక్=bank అప్డేట్=update అప్డేట్=update వీడియో=video ఫోటో=photo మూవీ=movie పార్టీ=party లంచ్=lunch డిన్నర్=dinner ప్లాన్=plan క్యాన్సిల్=cancel చెక్=check సెండ్=send ఫ్రీ=free బిజీ=busy లేట్=late సర్=sir "
+
+priv const TELUGU_ENDINGS: str = "ులో=lo|లో=lo|ుకి=ki|కి=ki|ుకు=ku|కు=ku|ులు=lu|లు=lu"
+
+/// `text` with its Telugu words and digits in Latin script.
+pub fn telugu_text(text: str) -> str {
+    drav_text(Drav { base: 0x0C00, words: TELUGU_WORDS.clone(), loans: TELUGU_LOANS.clone(), endings: TELUGU_ENDINGS.clone() }, text)
+}

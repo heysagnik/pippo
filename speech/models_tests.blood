@@ -1,0 +1,81 @@
+namespace pippo
+
+test "the catalogue is consistent" {
+    let models = speech_models()
+    assert models.len() == 38
+    assert models[0].file == Speech {}.model
+    assert models[0].title() == "English, Spanish, Italian, Portuguese"
+    assert models[0].size() == "32 MB"
+    for model in models {
+        assert model.sha256.len() == 64
+        assert model.file.contains(model.languages[0].code[0..2]) || model.file == "uz"
+    }
+}
+
+test "speech is known only with a language its model has" {
+    assert Speech {}.known()
+    assert Speech { model: "hi-mr-ur", language: "ur" }.known()
+    assert !Speech { model: "hi-mr-ur", language: "en" }.known()
+    assert !Speech { model: "tinylid", language: "en" }.known()
+}
+
+test "a model starts on the searched, the current, or its first language" {
+    let models = speech_models()
+    let indic = speech_index(models, "hi-mr-ur") ?? 0
+    assert models[indic].title() == "Hindi, Marathi, Urdu"
+    assert models[indic].start("", "en").language == "hi"
+    assert models[indic].start("", "ur").language == "ur"
+    assert models[indic].start("MARA", "ur").language == "mr"
+    assert models[indic].matches(" urdu ")
+    assert models[indic].matches("")
+    assert !models[indic].matches("french")
+}
+
+test "installed models are found on disk" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/models")?
+        let models = speech_models()
+        speech_scan(mut models, "/d")
+        assert !models[0].installed
+        std.sys.write_text(speech_path("/d", models[0].file), "x")?
+        speech_scan(mut models, "/d")
+        assert models[0].installed
+        assert !models[1].installed
+    }
+}
+
+priv fn pick_two() -> Vec<Speech> {
+    [Speech {}, Speech { model: "en-es-it-pt", language: "es" }, Speech { model: "hi-mr-ur", language: "hi" }, Speech { model: "hi-mr-ur", language: "ur" }]
+}
+
+test "choices list each installed language once, the one in use first" {
+    let models = speech_models()
+    for model in mut models {
+        model.installed = model.file == "en-es-it-pt" || model.file == "hi-mr-ur" || model.file == "en-ru-uk"
+    }
+    let choices = speech_choices(models, Speech { model: "hi-mr-ur", language: "hi-Deva" })
+    assert choices.len() == 9
+    assert choices[0].language == "hi-Deva"
+    assert choices[1].language == "mr"
+    assert choices[3] == Speech {}
+    assert choices[7] == Speech { model: "en-ru-uk", language: "ru" }
+}
+
+test "the model is picked first, then its language" {
+    let used = Speech {}
+    let hindi = pick_two()[2].clone()
+    assert speech_pick(pick_two(), [0.1, 0.0, 0.5, 0.35], 3.0, used) == hindi
+    // Hindi and Urdu sound alike: only a clear lead leaves the usual one.
+    assert speech_pick(pick_two(), [0.0, 0.0, 0.4, 0.5], 3.0, used) == hindi
+    assert speech_pick(pick_two(), [0.0, 0.0, 0.2, 0.7], 3.0, used).language == "ur"
+    let urdu = pick_two()[3].clone()
+    assert speech_pick(pick_two(), [0.0, 0.0, 0.5, 0.4], 3.0, urdu) == urdu
+    assert speech_pick(pick_two(), [0.1, 0.8, 0.0, 0.0], 3.0, hindi).language == "es"
+}
+
+test "a short or unclear clip keeps the language in use" {
+    let used = Speech {}
+    assert speech_pick(pick_two(), [0.0, 0.0, 0.9, 0.0], 0.9, used) == used
+    assert speech_pick(pick_two(), [0.4, 0.0, 0.6, 0.0], 5.0, used) == used
+    assert speech_pick(pick_two(), [0.0, 0.0, 0.15, 0.0], 5.0, used) == used
+}

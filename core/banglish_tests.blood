@@ -1,0 +1,35 @@
+namespace pippo
+
+priv fn bangla_check(pairs: Vec<(str, str)>) -> Vec<str> {
+    let wrong: Vec<str> = []
+    for pair in pairs {
+        let (from, want) = pair
+        let got = bangla_text(from)
+        if got != want {
+            wrong.push("$from: $got, not $want")
+        }
+    }
+    wrong
+}
+
+test "Bengali inherent vowels are said, dropped and kept" {
+    let wrong = bangla_check([("কাজ", "kaj"), ("ঘর", "ghor"), ("মন", "mon"), ("গরম", "gorom"), ("জীবনে", "jibone"), ("যাব", "jabo"), ("করব", "korbo"), ("করছে", "korche"), ("করছ", "korcho"), ("মাছ", "mach"), ("ছিল", "chilo"), ("আমরা", "amra"), ("গল্প", "golpo"), ("ধর্ম", "dhormo"), ("দেহ", "deho"), ("বড়", "boro"), ("সময়", "somoy")])
+    assert wrong == []
+}
+
+test "Bengali phalas, conjuncts and signs" {
+    let wrong = bangla_check([("যদি", "jodi"), ("শেষ", "shesh"), ("সাত", "sat"), ("ব্যাপার", "byapar"), ("ধন্যবাদ", "dhonnobad"), ("স্বাধীন", "sadhin"), ("লম্বা", "lomba"), ("শিক্ষা", "shikkha"), ("ক্ষমা", "khoma"), ("বিজ্ঞান", "biggan"), ("জ্ঞান", "gyan"), ("যাচ্ছি", "jacchi"), ("অঙ্ক", "ongko"), ("বঙ্গ", "bongo"), ("রং", "rong"), ("দুঃখ", "dukkho"), ("চাঁদ", "chad"), ("হঠাৎ", "hothat"), ("বাক্\u{200C}", "bak"), ("খাওয়া", "khawa"), ("খা\u{993}\u{9DF}া", "khawa"), ("ভ\u{9C7}\u{9BE}র", "bhor")])
+    assert wrong == []
+}
+
+test "Bengali common words, English loanwords, digits and danda" {
+    let wrong = bangla_check([("আমি কাল অফিসে যাব।", "ami kal office e jabo."), ("মিটিংটা ক্যান্সেল, ফাইলটা সেন্ড করো", "meeting ta cancel, file ta send koro"), ("অফিসের ম্যানেজারকে কল করব ॥", "office er manager ke call korbo."), ("৫টায় দেখা হবে", "5tay dekha hobe"), ("Please join, ঠিক আছে?", "Please join, thik ache?")])
+    assert wrong == []
+}
+
+test "Bengali follows its own setting and Assamese is left alone" {
+    let v = Vocabulary.parse("")
+    assert Processing {}.suited("bn").apply(v, "ঘর") == "ghor"
+    assert Processing { bengali_letters: false }.suited("bn").apply(v, "ঘর") == "ঘর"
+    assert Processing {}.suited("as").apply(v, "ঘর") == "ঘর"
+}

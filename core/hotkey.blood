@@ -1,0 +1,189 @@
+namespace pippo
+
+// When the dictation shortcut starts, locks and ends a recording. The four modes
+// and their timing follow Hex.
+
+/// Mouse buttons joining a hold older than this keep it recording.
+pub const HOTKEY_CHORD_WINDOW_MS: u64 = 300
+/// A press this soon after a release makes a double tap.
+pub const HOTKEY_DOUBLE_TAP_MS: u64 = 300
+
+@derive(Copy, Eq, Show)
+pub enum HotkeyPhase {
+    Idle
+    /// Double-tap mode: the first tap is down and records nothing.
+    Armed
+    /// Held and recording. `locks` means letting go keeps it recording.
+    Holding { since_ms: u64, locks: bool }
+    /// Recording hands-free until the next press.
+    Locked
+    /// The keys belong to another shortcut: nothing happens until they are up.
+    Chord
+}
+
+pub struct HotkeyState {
+    pub phase: HotkeyPhase
+    pub shortcut: Shortcut
+    pub mode: ShortcutMode
+    pub paste_last: Shortcut
+    /// Every key down.
+    priv held: Vec<u32>
+    /// When the shortcut was last let go, with nothing pressed since.
+    priv tapped_at: Option<u64>
+}
+
+pub fn HotkeyState.new(shortcut: Shortcut, mode: ShortcutMode, paste_last: Shortcut) -> HotkeyState {
+    HotkeyState { phase: .Idle, shortcut, mode, paste_last, held: [], tapped_at: .None }
+}
+
+/// Starts with `held` keys down that must come up before anything counts.
+pub fn HotkeyState.wait_for(mut state: HotkeyState, held: Vec<u32>) {
+    state.held = held.clone()
+    state.phase = if held.is_empty() { .Idle } else { .Chord }
+}
+
+/// Stops counting the recording as hands-free, because it ended by itself.
+pub fn HotkeyState.unlock(mut state: HotkeyState) {
+    let held = state.held.clone()
+    state.wait_for(if hotkey_touched(state) { held } else { [] })
+}
+
+pub fn HotkeyState.recording(state: HotkeyState) -> bool { state.phase is .Holding { .. } || state.phase == .Locked }
+
+priv fn hotkey_touched(state: HotkeyState) -> bool {
+    for vk in state.held {
+        if state.shortcut.uses(vk) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn hotkey_step(mut state: HotkeyState, event: KeyEvent) -> HotkeyAction {
+    if event.injected_by_us || key_is_phantom(event) {
+        return .None
+    }
+    let vk = key_sided(event.vk)
+    if key_is_mouse(vk) {
+        return if event.down { hotkey_mouse(mut state, event.at_ms) } else { .None }
+    }
+    if event.down {
+        if state.held.contains(vk) {
+            return .None
+        }
+        state.held.push(vk)
+        return hotkey_down(mut state, vk, event.at_ms)
+    }
+    state.held.retain { k => k != vk }
+    hotkey_up(mut state, event.at_ms)
+}
+
+/// Another key or button joined: the keys were meant for the app in front.
+priv fn hotkey_interrupt(mut state: HotkeyState) -> HotkeyAction {
+    let holding = state.phase is .Holding { .. }
+    state.phase = .Chord
+    state.tapped_at = .None
+    if holding { .Cancel } else { .None }
+}
+
+priv fn hotkey_mouse(mut state: HotkeyState, at_ms: u64) -> HotkeyAction {
+    state.tapped_at = .None
+    if state.phase is .Holding { since_ms, .. } {
+        return if at_ms >= since_ms + HOTKEY_CHORD_WINDOW_MS { .None } else { hotkey_interrupt(mut state) }
+    }
+    if state.phase == .Armed { hotkey_interrupt(mut state) } else { .None }
+}
+
+priv fn hotkey_down(mut state: HotkeyState, vk: u32, at_ms: u64) -> HotkeyAction {
+    if state.phase != .Locked && state.paste_last.completed_by(vk) && state.paste_last.fits(state.held) {
+        let _ = hotkey_interrupt(mut state)
+        return .PasteLast
+    }
+    let completed = state.shortcut.completed_by(vk) && state.shortcut.fits(state.held)
+    match state.phase {
+        .Chord => .None,
+        .Locked => {
+            if vk == KEY_ESCAPE {
+                state.phase = .Idle
+                return .Cancel
+            }
+            if !completed {
+                return .None
+            }
+            state.phase = .Chord
+            .Finish
+        },
+        .Armed | .Holding { .. } => if state.shortcut.uses(vk) { .None } else { hotkey_interrupt(mut state) },
+        .Idle => {
+            if completed {
+                return hotkey_press(mut state, at_ms)
+            }
+            if !state.shortcut.uses(vk) {
+                state.tapped_at = .None
+                // Ctrl+T on the way to Ctrl+Shift+T must not end in Ctrl+Shift.
+                if state.shortcut.only_modifiers() && hotkey_touched(state) {
+                    state.phase = .Chord
+                }
+            }
+            .None
+        },
+    }
+}
+
+priv fn hotkey_press(mut state: HotkeyState, at_ms: u64) -> HotkeyAction {
+    let double = if state.tapped_at is .Some(at) { at_ms.saturating_sub(at) < HOTKEY_DOUBLE_TAP_MS } else { false }
+    state.tapped_at = .None
+    if state.mode == .DoubleTap && !double {
+        state.phase = .Armed
+        return .None
+    }
+    let locks = match state.mode {
+        .Hold => false,
+        .HoldOrDoubleTap => double,
+        .Tap | .DoubleTap => true,
+    }
+    state.phase = .Holding { since_ms: at_ms, locks }
+    .Start
+}
+
+priv fn hotkey_up(mut state: HotkeyState, at_ms: u64) -> HotkeyAction {
+    match state.phase {
+        .Idle | .Locked => .None,
+        .Chord => {
+            if !hotkey_touched(state) {
+                state.phase = .Idle
+            }
+            .None
+        },
+        .Armed => {
+            if !state.shortcut.fits(state.held) {
+                state.phase = .Idle
+                state.tapped_at = .Some(at_ms)
+            }
+            .None
+        },
+        .Holding { locks, .. } => {
+            if state.shortcut.fits(state.held) {
+                return .None
+            }
+            if locks {
+                state.phase = .Locked
+                return .None
+            }
+            state.phase = .Idle
+            state.tapped_at = .Some(at_ms)
+            .Finish
+        },
+    }
+}
+
+/// Recovers from releases the hook never saw (lock screen, secure desktop).
+///
+/// `is_down` reports the real state of a key. Call it from a timer, not while
+/// handling an event: the real state lags the event being handled. Returns
+/// `Finish` if a held shortcut turns out to be up.
+pub fn hotkey_recover(mut state: HotkeyState, at_ms: u64, is_down: u32 -> bool) -> HotkeyAction {
+    let before = state.held.len()
+    state.held.retain { k => is_down(k) }
+    if state.held.len() == before { .None } else { hotkey_up(mut state, at_ms) }
+}

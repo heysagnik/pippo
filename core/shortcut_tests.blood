@@ -1,0 +1,90 @@
+namespace pippo
+
+priv fn rec(mut r: Recorder, vk: u32, down: bool) -> RecorderStep {
+    r.step(KeyEvent { vk, scan: 0, down, injected_by_us: false, at_ms: 0 })
+}
+
+test "labels" {
+    assert Shortcut {}.label() == "Left Alt"
+    assert Shortcut { vk: 0xA3 }.label() == "Right Ctrl"
+    assert Shortcut { vk: 0x20, ctrl: true, shift: true }.label() == "Ctrl+Shift+Space"
+    assert Shortcut { vk: 0x78 }.label() == "F9"
+    assert Shortcut { vk: 0x44, ctrl: true, alt: true }.modifier_bits() == 3
+    assert Shortcut { vk: 0, ctrl: true, win: true }.label() == "Ctrl+Win"
+    assert Shortcut { vk: 0xBF, ctrl: true }.label() == "Ctrl+/"
+}
+
+test "only what breaks typing or never arrives is refused" {
+    let fine: Vec<Shortcut> = [
+        Shortcut {}, Shortcut { vk: 0x87 }, Shortcut { vk: 0x20, ctrl: true }, Shortcut { vk: 0x43, ctrl: true }, Shortcut { vk: 0x20, alt: true },
+        Shortcut { vk: 0xBC, alt: true }, Shortcut { vk: 0x31, ctrl: true }, Shortcut { vk: 0x78, shift: true }, Shortcut { vk: 0x44, ctrl: true, shift: true },
+        Shortcut { vk: 0, ctrl: true, shift: true }, Shortcut { vk: 0, ctrl: true, win: true }, Shortcut { vk: 0, alt: true, shift: true },
+    ]
+    for shortcut in fine {
+        assert shortcut.refusal() == ""
+    }
+    let refused: Vec<Shortcut> = [
+        Shortcut { vk: 0x44 }, Shortcut { vk: 0x44, shift: true }, Shortcut { vk: 0x20 }, Shortcut { vk: 0x73, alt: true }, Shortcut { vk: 0x4C, win: true },
+        Shortcut { vk: 0x2E, ctrl: true, alt: true }, Shortcut { vk: 0x09, alt: true }, Shortcut { vk: 0, ctrl: true }, Shortcut { vk: 0xA4, ctrl: true },
+    ]
+    for shortcut in refused {
+        assert shortcut.refusal() != ""
+    }
+}
+
+test "taking over a common shortcut is said" {
+    assert Shortcut { vk: 0x43, ctrl: true }.note() == "Ctrl+C no longer does Copy in other apps"
+    assert !Shortcut { vk: 0x20, alt: true }.note().is_empty()
+    assert !Shortcut { vk: 0x74 }.note().is_empty()
+    assert Shortcut {}.note().is_empty()
+    assert Shortcut { vk: 0x43, ctrl: true, alt: true }.note().is_empty()
+}
+
+test "a modifier pressed and released alone is taken with its side" {
+    let r = Recorder.new()
+    assert rec(mut r, 0xA3, true) == .Held(["Right Ctrl"])
+    assert rec(mut r, 0xA3, true) == .None
+    assert rec(mut r, 0xA3, false) == .Take(Shortcut { vk: 0xA3 })
+}
+
+test "a key with modifiers is taken on the press" {
+    let r = Recorder.new()
+    let _ = rec(mut r, 0xA2, true)
+    assert rec(mut r, 0xA0, true) == .Held(["Ctrl", "Shift"])
+    assert rec(mut r, 0x44, true) == .Take(Shortcut { vk: 0x44, ctrl: true, shift: true })
+    assert r.held.len() == 3
+    let f = Recorder.new()
+    assert rec(mut f, 0x78, true) == .Take(Shortcut { vk: 0x78 })
+}
+
+test "two modifiers are taken when the first comes up" {
+    let r = Recorder.new()
+    let _ = rec(mut r, 0xA3, true)
+    let _ = rec(mut r, 0x5B, true)
+    assert rec(mut r, 0xA3, false) == .Take(Shortcut { vk: 0, ctrl: true, win: true })
+    assert r.held == [0x5B]
+}
+
+test "a refused key keeps listening once every key is up" {
+    let r = Recorder.new()
+    assert rec(mut r, 0x44, true) is .Refuse(_)
+    assert rec(mut r, 0x44, false) == .None
+    let _ = rec(mut r, 0x5B, true)
+    assert rec(mut r, 0x4C, true) is .Refuse(_)
+    let _ = rec(mut r, 0x4C, false)
+    assert rec(mut r, 0x5B, false) == .None
+    // Both sides of one modifier are not two keys.
+    let _ = rec(mut r, 0xA2, true)
+    let _ = rec(mut r, 0xA3, true)
+    assert rec(mut r, 0xA3, false) is .Refuse(_)
+    let _ = rec(mut r, 0xA2, false)
+    let _ = rec(mut r, 0xA5, true)
+    assert rec(mut r, 0xA5, false) == .Take(Shortcut { vk: 0xA5 })
+}
+
+test "escape cancels, and a release from before is ignored" {
+    let r = Recorder.new()
+    assert rec(mut r, 0x0D, false) == .None
+    let _ = rec(mut r, 0xA2, true)
+    assert rec(mut r, 0x1B, true) == .Cancel
+}

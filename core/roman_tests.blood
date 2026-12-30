@@ -1,0 +1,42 @@
+namespace pippo
+
+priv fn roman_check(pairs: Vec<(str, str)>) -> Vec<str> {
+    let wrong: Vec<str> = []
+    for pair in pairs {
+        let (from, want) = pair
+        let got = roman_text(from)
+        if got != want {
+            wrong.push("$from: $got, not $want")
+        }
+    }
+    wrong
+}
+
+test "schwas, matras and long vowels" {
+    let wrong = roman_check([("कमल", "kamal"), ("कमरा", "kamra"), ("समझना", "samajhna"), ("नमकीन", "namkeen"), ("जानवर", "janvar"), ("मुझको", "mujhko"), ("लड़का", "ladka"), ("पढ़ाई", "padhai"), ("खाना", "khana"), ("किताब", "kitaab"), ("दूर", "door"), ("चीज़", "cheez"), ("आना", "aana"), ("कल", "kal"), ("न", "na"), ("ऐसा", "aisa"), ("औरत", "aurat"), ("कृपा", "kripa"), ("डॉलर", "dolar"), ("इसलिए", "isliye"), ("चाहिए", "chahiye"), ("कीजिए", "kijiye"), ("एक", "ek")])
+    assert wrong == []
+}
+
+test "nasals, visarga, nukta and conjuncts" {
+    let wrong = roman_check([("हिंदी", "hindi"), ("लंबा", "lamba"), ("चंपक", "champak"), ("चाँद", "chaand"), ("माँ", "man"), ("अंत", "ant"), ("दुःख", "duhkh"), ("ज़रूर", "zaroor"), ("\u{95B}रा", "zara"), ("फ़र्क", "fark"), ("अच्छा", "accha"), ("बच्चा", "bachcha"), ("सत्य", "satya"), ("मित्र", "mitra"), ("दोस्त", "dost"), ("विज्ञान", "vigyaan"), ("क्षमा", "kshama"), ("श्री", "shri"), ("प्यार", "pyaar"), ("शक्\u{200D}ति", "shakti")])
+    assert wrong == []
+}
+
+test "common words and English loanwords" {
+    let wrong = roman_check([("है हैं में नहीं क्या", "hai hain mein nahi kya"), ("हूँ हूं यहाँ पाँच", "hoon hoon yahan paanch"), ("मुझे कल मीटिंग है", "mujhe kal meeting hai"), ("ऑफ़िस से कॉल करूंगा", "office se call karunga"), ("प्लीज़ फाइल सेंड कर दो", "please file send kar do"), ("संडे को मूवी चलें", "Sunday ko movie chalen")])
+    assert wrong == []
+}
+
+test "danda, digits and text that is not Devanagari" {
+    let wrong = roman_check([("ठीक है। चलो ॥", "theek hai. chalo."), ("२५ तारीख, ३:३० बजे", "25 tareekh, 3:30 baje"), ("Please send it, ok?", "Please send it, ok?"), ("meeting में join करो\nआज", "meeting mein join karo\naaj"), ("یہ ہے۔ café 👍", "یہ ہے۔ café 👍"), ("", "")])
+    assert wrong == []
+}
+
+test "Hindi and Marathi follow their own setting, before replacements" {
+    let v = Vocabulary.parse("meeting => Meeting\nक => X")
+    assert Processing {}.suited("hi").apply(v, "क मीटिंग।") == "ka Meeting."
+    assert Processing {}.suited("hi-Deva").apply(v, "घर") == "ghar"
+    assert Processing {}.suited("mr").apply(v, "घर") == "घर"
+    assert Processing { marathi_letters: true }.suited("mr").apply(v, "घर") == "ghar"
+    assert Processing { hindi_letters: false }.suited("hi").apply(v, "घर") == "घर"
+}

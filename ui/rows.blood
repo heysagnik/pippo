@@ -1,0 +1,40 @@
+namespace pippo
+
+// The rows of the cards and dialogs.
+
+/// A row: the title with `detail` under it in `ink` when not empty, and whatever
+/// `control` adds on the right.
+pub fn ui_row(mut v: ui.View<UiMsg>, key: str, title: str, detail: str, ink: ui.Color, t: UiTheme, control: |mut ui.View<UiMsg>| -> ()) {
+    v.row(key, ui.Box { align: .Center, pad: ui.Insets.xy(0.0, UI_ROW_PAD) }) { mut v =>
+        v.col("copy", ui.Box { gap: 2.0, pad: ui.Insets { left: 0.0, top: 0.0, right: UI_L, bottom: 0.0 } }) { mut v => ui_row_copy(mut v, title, detail, ink, t) }
+        control(mut v)
+    }
+}
+
+/// A row whose control is too wide to go beside its title, and goes under it.
+pub fn ui_under_row(mut v: ui.View<UiMsg>, key: str, title: str, detail: str, t: UiTheme, control: |mut ui.View<UiMsg>| -> ()) {
+    v.col(key, ui.Box { gap: UI_M, pad: ui.Insets.xy(0.0, UI_ROW_PAD) }) { mut v =>
+        v.col("copy", ui.Box { gap: 2.0 }) { mut v => ui_row_copy(mut v, title, detail, t.muted, t) }
+        control(mut v)
+    }
+}
+
+priv fn ui_row_copy(mut v: ui.View<UiMsg>, title: str, detail: str, ink: ui.Color, t: UiTheme) {
+    ui_text(mut v, "title", title, .Fill, ui_strong(), t.text)
+    if !detail.is_empty() {
+        ui_text(mut v, "detail", detail, .Fill, ui_prose(), ink)
+    }
+}
+
+/// A row whose control shows a value and opens a dialog.
+pub fn ui_open_row(mut v: ui.View<UiMsg>, key: str, title: str, detail: str, value: str, t: UiTheme, msg: UiMsg) {
+    ui_row(mut v, key, title, detail, t.muted, t) { mut v =>
+        ui_value(mut v, "open", value, t) { mut v => ui_icon(mut v, "chevron", .ChevronRight, t.muted) }
+        v.on_click(msg.clone())
+        v.describe_label("$title, $value")
+    }
+}
+
+pub fn ui_switch_row(mut v: ui.View<UiMsg>, key: str, title: str, detail: str, on: bool, t: UiTheme, msg: UiMsg) {
+    ui_row(mut v, key, title, detail, t.muted, t) { mut v => ui_switch(mut v, "switch", title, on, t, msg.clone()) }
+}

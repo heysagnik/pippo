@@ -1,0 +1,205 @@
+namespace pippo
+
+// Follows the keys typed right after a paste, to see how the user corrects it.
+// Nothing is looked at outside that time.
+
+/// The longest keys are followed after a paste.
+pub const APP_TYPING_MS: u64 = 30000
+/// How long an app gets to move its cursor once a click is let go.
+pub const APP_CLICK_MS: u64 = 80
+/// The longest an answer about the control is waited for.
+pub const APP_ASK_MS: u64 = 700
+priv const APP_VK_LBUTTON: u32 = 1
+
+@derive(Copy)
+priv enum WatchStage {
+    /// Whether the control may be followed is not known yet.
+    Checking
+    Typing
+    /// Clicked; the cursor is asked for once the button is up.
+    Clicked { since_ms: u64 }
+    Asking { until_ms: u64 }
+}
+
+priv struct Watch {
+    hwnd: u64
+    /// A console, where clicks do not move the cursor.
+    terminal: bool
+    pasted: str
+    line: Typed
+    until_ms: u64
+    stage: WatchStage
+}
+
+/// Wipes what was followed, learning nothing from it.
+priv fn app_disarm(io: DeskCall -> DeskReply, move watch: Watch) {
+    let gone = watch
+    gone.line.wipe()
+    app_do(io, .FieldDrop)
+}
+
+priv fn app_forget(io: DeskCall -> DeskReply, mut app: App) {
+    if std.mem.replace(mut app.watch, .None) is .Some(watch) {
+        app_disarm(io, move watch)
+    }
+}
+
+/// The user has moved on: takes the followed text as it stands.
+priv fn app_watch_end(io: DeskCall -> DeskReply, mut app: App) {
+    if std.mem.replace(mut app.watch, .None) is .Some(watch) {
+        app_report(io, move watch)
+    }
+}
+
+priv fn app_report(io: DeskCall -> DeskReply, move watch: Watch) {
+    if !(watch.stage is .Checking) {
+        let corrections = learn_corrections(watch.pasted, watch.line.text())
+        if !corrections.is_empty() {
+            app_do(io, .Corrected { corrections: move corrections })
+        }
+    }
+    app_disarm(io, move watch)
+}
+
+priv fn app_watch_start(io: DeskCall -> DeskReply, mut app: App, now: u64) {
+    app_forget(io, mut app)
+    if app.learn {
+        let hwnd = app_num(io, .Foreground)
+        app_do(io, .FieldLook { hwnd })
+        app.watch = .Some(Watch {
+            hwnd, terminal: app_window(io, hwnd).terminal, pasted: app.current.text.clone(),
+            line: Typed.new(app.current.text, app_flag(io, .KeyDown { vk: VK_SHIFT })),
+            until_ms: now + APP_TYPING_MS, stage: .Checking,
+        })
+    }
+}
+
+priv fn app_watch(io: DeskCall -> DeskReply, mut app: App) {
+    let .Some(taken) = std.mem.replace(mut app.watch, .None) else { return }
+    let watch = taken
+    let now = app_num(io, .Now)
+    if now >= watch.until_ms || app_num(io, .Foreground) != watch.hwnd {
+        app_report(io, move watch)
+        return
+    }
+    match watch.stage {
+        .Checking => {
+            match io(.FieldTake) {
+                .Field(found) => match move found {
+                    .Busy => {
+                        if now + APP_TYPING_MS >= watch.until_ms + APP_ASK_MS {
+                            app_disarm(io, move watch)
+                            return
+                        }
+                    },
+                    // A key already pressed was not followed.
+                    .Clear => {
+                        if app.activity != app.paste_revision {
+                            app_disarm(io, move watch)
+                            return
+                        }
+                        watch.stage = .Typing
+                    },
+                    _ => {
+                        app_disarm(io, move watch)
+                        return
+                    },
+                },
+                _ => {},
+            }
+        },
+        .Typing => {},
+        .Clicked { since_ms } => {
+            if app_flag(io, .KeyDown { vk: APP_VK_LBUTTON }) {
+                watch.stage = .Clicked { since_ms: now }
+            } else if now >= since_ms + APP_CLICK_MS {
+                app_do(io, .FieldCaret { reach: watch.line.len() })
+                watch.stage = .Asking { until_ms: now + APP_ASK_MS }
+            }
+        },
+        .Asking { until_ms } => {
+            match io(.FieldTake) {
+                .Field(found) => match move found {
+                    .Busy => {
+                        if now >= until_ms {
+                            app_report(io, move watch)
+                            return
+                        }
+                    },
+                    .Caret { before, selected, after } => {
+                        let inside = watch.line.place(before, selected, after)
+                        // Typing over a selection that reaches outside would go unseen.
+                        if !watch.terminal && !inside && !selected.is_empty() {
+                            app_report(io, move watch)
+                            return
+                        }
+                        watch.stage = .Typing
+                    },
+                    .NoCaret => {
+                        if !watch.terminal {
+                            app_report(io, move watch)
+                            return
+                        }
+                        watch.stage = .Typing
+                    },
+                    .Clear | .Gone => {
+                        app_report(io, move watch)
+                        return
+                    },
+                },
+                _ => {},
+            }
+        },
+    }
+    app.watch = .Some(move watch)
+}
+
+priv fn app_watch_click(io: DeskCall -> DeskReply, mut app: App, other_button: bool) {
+    let .Some(taken) = std.mem.replace(mut app.watch, .None) else { return }
+    let watch = taken
+    // Other buttons open menus and paste.
+    if other_button || watch.stage is .Checking {
+        app_report(io, move watch)
+        return
+    }
+    watch.stage = .Clicked { since_ms: app_num(io, .Now) }
+    app.watch = .Some(move watch)
+}
+
+/// Follows one key while keys are followed; otherwise it is not looked at.
+priv fn app_watch_key(io: DeskCall -> DeskReply, mut app: App, event: KeyEvent) {
+    if event.injected_by_us {
+        return
+    }
+    let .Some(taken) = std.mem.replace(mut app.watch, .None) else { return }
+    let watch = taken
+    if app_num(io, .Foreground) != watch.hwnd {
+        app_report(io, move watch)
+        return
+    }
+    let step = watch.line.step(event)
+    if step == .Kept {
+        app.watch = .Some(move watch)
+        return
+    }
+    // Typed before the control or the cursor is known.
+    if !(watch.stage is .Typing) || step == .Unsure {
+        app_disarm(io, move watch)
+        return
+    }
+    if step == .Done {
+        app_report(io, move watch)
+        return
+    }
+    if step == .Outside {
+        // The cursor may have come back.
+        watch.stage = .Clicked { since_ms: app_num(io, .Now) }
+    } else if step == .Char {
+        let c = app_num(io, .KeyChar { vk: event.vk, scan: event.scan, shift: watch.line.shift })
+        if c == 0 || !watch.line.put(c) {
+            app_disarm(io, move watch)
+            return
+        }
+    }
+    app.watch = .Some(move watch)
+}

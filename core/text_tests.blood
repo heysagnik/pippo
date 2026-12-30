@@ -1,0 +1,31 @@
+namespace pippo
+
+priv fn text_joined(previous: str, next: str) -> str {
+    let c = TextContinuation.new()
+    c.record(1, previous)
+    c.join(1, next)
+}
+
+test "continuation spacing and case" {
+    assert text_joined("Because if I don't,", "And if you see it.") == " and if you see it."
+    assert text_joined("See it.", "well, that works.") == " Well, that works."
+    assert text_joined("Already spaced. ", "next.") == "Next."
+    assert text_joined("Hello", ", world.") == ", world."
+    assert text_joined("say (", "this") == "this"
+    assert text_joined("He said \"done.\"", "ok") == " Ok"
+    assert text_joined("Ask the", "UN about it.") == " UN about it."
+    assert text_joined("Open", "GitHub next.") == " GitHub next."
+    assert text_joined("Je pense", "Qu’il viendra.") == " qu’il viendra."
+    assert text_joined("Fini.", "école") == " École"
+    assert text_joined("完成了。", "接下来") == "接下来"
+}
+
+test "continuation needs the same input revision" {
+    let c = TextContinuation.new()
+    assert c.join(0, "Hi") == "Hi"
+    c.record(3, "day?")
+    assert c.join(3, "Oh yeah") == " Oh yeah"
+    assert c.join(4, "Oh yeah") == "Oh yeah"
+    c.clear()
+    assert c.join(3, "Oh yeah") == "Oh yeah"
+}

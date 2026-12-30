@@ -1,0 +1,142 @@
+namespace pippo
+
+priv fn dt_key(mut d: Dictation, action: HotkeyAction, at_ms: u64) -> Vec<DictationEffect> {
+    d.step(.Hotkey { action, at_ms })
+}
+
+priv fn dt_chunk(mut d: Dictation, mic: u64, at_ms: u64) -> Vec<DictationEffect> {
+    d.step(.Chunk { mic, level_dbfs: -20.0, dur_ms: 100, at_ms })
+}
+
+priv fn dt_has(out: Vec<DictationEffect>, move want: DictationEffect) -> bool {
+    for e in out {
+        if e == want { return true }
+    }
+    false
+}
+
+/// Press at `at`, one chunk, release at `at + 500`, tail expires.
+priv fn dt_record(mut d: Dictation, mic: u64, at: u64) -> Vec<DictationEffect> {
+    let _ = dt_key(mut d, .Start, at)
+    let _ = dt_chunk(mut d, mic, at + 100)
+    let _ = dt_key(mut d, .Finish, at + 500)
+    d.step(.Tick { at_ms: at + 700 })
+}
+
+test "press is pending until audio arrives" {
+    let d = Dictation.new()
+    let out = dt_key(mut d, .Start, 0)
+    assert dt_has(out, .OpenMic { mic: 1 })
+    assert d.phase_now() == .Pending
+    let got = dt_chunk(mut d, 1, 50)
+    assert dt_has(got, .StartJob { job: 1 })
+    assert dt_has(got, .FeedJob { job: 1 })
+    assert d.phase_now() == .Recording
+}
+
+test "release while pending discards" {
+    let d = Dictation.new()
+    let _ = dt_key(mut d, .Start, 0)
+    let out = dt_key(mut d, .Finish, 900)
+    assert dt_has(out, .CloseMic { mic: 1 })
+}
+
+test "short hold is dropped" {
+    let d = Dictation.new()
+    let _ = dt_key(mut d, .Start, 0)
+    let _ = dt_chunk(mut d, 1, 100)
+    let out = dt_key(mut d, .Finish, 299)
+    assert dt_has(out, .DropJob { job: 1 })
+    assert dt_has(out, .CloseMic { mic: 1 })
+    assert d.queue.len() == 0
+}
+
+test "tail is 200 ms then pads and pastes" {
+    let d = Dictation.new()
+    let _ = dt_key(mut d, .Start, 0)
+    let _ = dt_chunk(mut d, 1, 100)
+    assert dt_key(mut d, .Finish, 300).is_empty()
+    assert d.step(.Tick { at_ms: 499 }).is_empty()
+    let out = d.step(.Tick { at_ms: 500 })
+    assert dt_has(out, .CloseMic { mic: 1 })
+    assert dt_has(out, .FinishJob { job: 1, pad_ms: 1400 })
+    let done = d.step(.TranscriptReady { job: 1, heard: Heard { text: " hi " } })
+    assert dt_has(done, .Paste { heard: Heard { text: "hi" } })
+}
+
+test "silence is gated and tail audio does not count" {
+    let d = Dictation.new()
+    let _ = dt_key(mut d, .Start, 0)
+    let _ = d.step(.Chunk { mic: 1, level_dbfs: -51.0, dur_ms: 100, at_ms: 100 })
+    let _ = dt_key(mut d, .Finish, 400)
+    let out = dt_chunk(mut d, 1, 600)
+    assert dt_has(out, .DropJob { job: 1 })
+    assert d.queue.len() == 0
+}
+
+test "cap finishes at thirty minutes" {
+    let d = Dictation.new()
+    let _ = dt_key(mut d, .Start, 0)
+    let _ = dt_chunk(mut d, 1, 100)
+    let _ = d.step(.Tick { at_ms: DICTATION_MAX_MS })
+    assert d.phase_now() == .Finishing
+    let out = d.step(.Tick { at_ms: DICTATION_MAX_MS + 200 })
+    assert dt_has(out, .FinishJob { job: 1, pad_ms: 1400 })
+    assert dt_key(mut d, .Finish, DICTATION_MAX_MS + 5000).is_empty()
+}
+
+test "pastes follow submission order and failures unblock" {
+    let d = Dictation.new()
+    let _ = dt_record(mut d, 1, 0)
+    let _ = dt_record(mut d, 2, 1000)
+    let _ = dt_record(mut d, 3, 2000)
+    assert d.step(.TranscriptReady { job: 2, heard: Heard { text: "two" } }).is_empty()
+    assert d.step(.TranscriptReady { job: 3, heard: Heard { text: "three" } }).is_empty()
+    let out = d.step(.TranscriptFailed { job: 1 })
+    assert out.len() == 2
+    assert out[0] == .Paste { heard: Heard { text: "two" } }
+    assert out[1] == .Paste { heard: Heard { text: "three" } }
+}
+
+test "press during tail starts after submission" {
+    let d = Dictation.new()
+    let _ = dt_key(mut d, .Start, 0)
+    let _ = dt_chunk(mut d, 1, 100)
+    let _ = dt_key(mut d, .Finish, 500)
+    assert dt_key(mut d, .Start, 600).is_empty()
+    let out = d.step(.Tick { at_ms: 700 })
+    assert dt_has(out, .FinishJob { job: 1, pad_ms: 1400 })
+    assert dt_has(out, .OpenMic { mic: 2 })
+    assert d.phase_now() == .Pending
+}
+
+test "cancel drops the recording" {
+    let d = Dictation.new()
+    let _ = dt_key(mut d, .Start, 0)
+    let _ = dt_chunk(mut d, 1, 100)
+    let out = dt_key(mut d, .Cancel, 800)
+    assert dt_has(out, .DropJob { job: 1 })
+    assert dt_has(out, .CloseMic { mic: 1 })
+}
+
+test "mic loss copies instead of pasting" {
+    let d = Dictation.new()
+    let _ = dt_key(mut d, .Start, 0)
+    let _ = dt_chunk(mut d, 1, 100)
+    let out = d.step(.MicLost { mic: 1, at_ms: 400 })
+    assert dt_has(out, .FinishJob { job: 1, pad_ms: 1400 })
+    let done = d.step(.TranscriptReady { job: 1, heard: Heard { text: "saved" } })
+    assert dt_has(done, .CopyOnly { heard: Heard { text: "saved" } })
+}
+
+test "early mic loss reopens and stale events are ignored" {
+    let d = Dictation.new()
+    let _ = dt_key(mut d, .Start, 0)
+    let _ = dt_chunk(mut d, 1, 100)
+    let out = d.step(.MicLost { mic: 1, at_ms: 200 })
+    assert dt_has(out, .DropJob { job: 1 })
+    assert dt_has(out, .OpenMic { mic: 2 })
+    assert dt_chunk(mut d, 1, 210).is_empty()
+    assert d.phase_now() == .Pending
+    assert dt_has(d.step(.MicLost { mic: 2, at_ms: 220 }), .CloseMic { mic: 2 })
+}

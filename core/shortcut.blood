@@ -1,0 +1,179 @@
+namespace pippo
+
+// The dictation shortcut: a modifier held alone, two or more modifiers held
+// together, or a key held with modifiers.
+
+/// How the shortcut starts and ends a dictation.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ShortcutMode {
+    HoldOrDoubleTap
+    Hold
+    Tap
+    DoubleTap
+}
+
+/// Which of the app's shortcuts.
+@derive(Copy, Eq, Show)
+pub enum ShortcutSlot {
+    Dictation
+    PasteLast
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Shortcut {
+    /// The key, or a modifier used alone; 0 when the modifiers below are all there is.
+    pub vk: u32 = HOTKEY_VK
+    /// Modifiers held with it, on either side.
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub shift: bool = false
+    pub win: bool = false
+}
+
+/// Pastes the last dictation once more.
+pub const SHORTCUT_PASTE_LAST: Shortcut = Shortcut { vk: 0x56, ctrl: true, alt: true }
+
+/// What to print on the keycaps.
+pub fn Shortcut.caps(s: Shortcut) -> Vec<str> {
+    let caps: Vec<str> = []
+    if s.ctrl { caps.push("Ctrl") }
+    if s.win { caps.push("Win") }
+    if s.alt { caps.push("Alt") }
+    if s.shift { caps.push("Shift") }
+    if s.vk != 0 { caps.push(key_name(s.vk)) }
+    caps
+}
+
+pub fn Shortcut.label(s: Shortcut) -> str { std.text.join(s.caps(), "+") }
+
+/// The modifiers as `pippo_host_bind` takes them.
+pub fn Shortcut.modifier_bits(s: Shortcut) -> u32 {
+    (if s.ctrl { 1 } else { 0 }) + (if s.alt { 2 } else { 0 }) + (if s.shift { 4 } else { 0 }) + (if s.win { 8 } else { 0 })
+}
+
+pub fn Shortcut.only_modifiers(s: Shortcut) -> bool { s.vk == 0 || key_is_modifier(s.vk) }
+
+/// Whether `vk` is one of its keys.
+pub fn Shortcut.uses(s: Shortcut, vk: u32) -> bool {
+    vk == s.vk || (s.ctrl && key_is_ctrl(vk)) || (s.alt && key_is_alt(vk)) || (s.shift && key_is_shift(vk)) || (s.win && key_is_windows(vk))
+}
+
+/// Whether pressing `vk` can be what completes it.
+pub fn Shortcut.completed_by(s: Shortcut, vk: u32) -> bool { if s.vk == 0 { s.uses(vk) } else { vk == s.vk } }
+
+/// Whether the keys held are its own and no others.
+pub fn Shortcut.fits(s: Shortcut, held: Vec<u32>) -> bool {
+    let found = Shortcut { vk: 0 }
+    for vk in held {
+        if vk == s.vk {
+            found.vk = vk
+        } else if !s.uses(vk) {
+            return false
+        } else {
+            found.add(vk)
+        }
+    }
+    found == s
+}
+
+/// Adds the modifier `vk`, whichever side it is on.
+priv fn Shortcut.add(mut s: Shortcut, vk: u32) {
+    if key_is_ctrl(vk) { s.ctrl = true }
+    if key_is_alt(vk) { s.alt = true }
+    if key_is_shift(vk) { s.shift = true }
+    if key_is_windows(vk) { s.win = true }
+}
+
+priv fn Shortcut.modifiers(s: Shortcut) -> u64 {
+    (if s.ctrl { 1 } else { 0 }) + (if s.alt { 1 } else { 0 }) + (if s.shift { 1 } else { 0 }) + (if s.win { 1 } else { 0 })
+}
+
+/// Why `s` cannot be a shortcut; empty when it can. Only what would stop
+/// ordinary typing, or what Windows never hands over, is refused.
+pub fn Shortcut.refusal(s: Shortcut) -> str {
+    if s.vk == 0 {
+        return if s.modifiers() >= 2 { "" } else { "Hold a key with it" }
+    }
+    if key_is_modifier(s.vk) {
+        return if s.modifiers() == 0 { "" } else { "Press them together, then let go" }
+    }
+    if s.win {
+        return "Windows keeps Win shortcuts for itself"
+    }
+    if key_name(s.vk).is_empty() {
+        return "That key can't be used"
+    }
+    if key_is_function(s.vk) {
+        return if s.alt && s.vk == KEY_F4 { "Alt+F4 closes windows" } else { "" }
+    }
+    if s.ctrl || s.alt { "" } else if s.shift { "Shift with a key is for typing" } else { "Hold Ctrl or Alt with it" }
+}
+
+/// What other apps lose to it, in a line; empty when nothing common.
+pub fn Shortcut.note(s: Shortcut) -> str {
+    let lost = if s == (Shortcut { vk: KEY_SPACE, alt: true }) { "the window menu" } else if s == (Shortcut { vk: s.vk, ctrl: true }) { key_ctrl_use(s.vk) } else if s == (Shortcut { vk: s.vk }) { key_function_use(s.vk) } else { "" }
+    if lost.is_empty() { "" } else { "${s.label()} no longer does $lost in other apps" }
+}
+
+@derive(Eq, Show)
+pub enum RecorderStep {
+    None
+    /// The keys held so far, for display.
+    Held(Vec<str>)
+    Take(Shortcut)
+    Refuse(str)
+    Cancel
+}
+
+/// Listens for the next shortcut.
+pub struct Recorder {
+    pub held: Vec<u32>
+    /// A shortcut was refused or taken since every key was up.
+    priv spoiled: bool
+}
+
+pub fn Recorder.new() -> Recorder { Recorder { held: [], spoiled: false } }
+
+/// The keys held, as a shortcut.
+priv fn Recorder.held_shortcut(r: Recorder) -> Shortcut {
+    if r.held.len() == 1 {
+        return Shortcut { vk: r.held[0] }
+    }
+    let shortcut = Shortcut { vk: 0 }
+    for vk in r.held {
+        if key_is_modifier(vk) { shortcut.add(vk) } else { shortcut.vk = vk }
+    }
+    shortcut
+}
+
+/// A key completes the shortcut when it goes down; modifiers alone do when the
+/// first of them comes up.
+pub fn Recorder.step(mut r: Recorder, event: KeyEvent) -> RecorderStep {
+    let vk = key_sided(event.vk)
+    if event.injected_by_us || key_is_phantom(event) || key_is_mouse(vk) || event.down == r.held.contains(vk) {
+        // Also skips repeats, and releases of keys pressed before listening began.
+        return .None
+    }
+    if event.down && vk == KEY_ESCAPE {
+        return .Cancel
+    }
+    if event.down {
+        r.held.push(vk)
+        if key_is_modifier(vk) {
+            return if r.spoiled { .None } else { .Held(r.held_shortcut().caps()) }
+        }
+    }
+    let shortcut = r.held_shortcut()
+    if !event.down {
+        r.held.retain { k => k != vk }
+    }
+    let step: RecorderStep = if r.spoiled {
+        .None
+    } else if shortcut.refusal().is_empty() {
+        .Take(shortcut)
+    } else {
+        .Refuse(shortcut.refusal())
+    }
+    r.spoiled = !r.held.is_empty()
+    step
+}

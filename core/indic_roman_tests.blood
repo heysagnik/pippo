@@ -1,0 +1,38 @@
+namespace pippo
+
+priv fn indic_check(spell: str -> str, pairs: Vec<(str, str)>) -> Vec<str> {
+    let wrong: Vec<str> = []
+    for pair in pairs {
+        let (from, want) = pair
+        let got = spell(from)
+        if got != want {
+            wrong.push("$from: $got, not $want")
+        }
+    }
+    wrong
+}
+
+test "Punjabi spelling, addak, common words and loanwords" {
+    let wrong = indic_check({ (t: str) -> str => punjabi_text(t) }, [("ਘਰ", "ghar"), ("ਕੰਮ", "kamm"), ("ਪੱਕਾ", "pakka"), ("ਕਿਤਾਬ", "kitaab"), ("ਮੁੰਡਾ", "munda"), ("ਤੁਸੀਂ ਕਿੱਥੇ ਹੋ?", "tusi kithe ho?"), ("ਮੀਟਿੰਗ ਕੈਂਸਲ ਹੈ।", "meeting cancel hai."), ("ਸ਼ਹਿਰ \u{A36}ਾਮ ੧੦", "shehar shaam 10"), ("Please ok ੴ", "Please ok ੴ"), ("", "")])
+    assert wrong == []
+}
+
+test "Gujarati spelling, common words and endings" {
+    let wrong = indic_check({ (t: str) -> str => gujarati_text(t) }, [("ઘર", "ghar"), ("કમળ", "kamal"), ("નામ", "naam"), ("કેમ છો?", "kem cho?"), ("હું મજામાં છું।", "hu majama chu."), ("કરવું", "karvu"), ("ઓફિસમાં મીટિંગ છે", "office ma meeting che"), ("૨૫ join કરો", "25 join karo")])
+    assert wrong == []
+}
+
+test "Odia keeps its inherent vowels" {
+    let wrong = indic_check({ (t: str) -> str => odia_text(t) }, [("ଘର", "ghara"), ("ନମସ୍କାର", "namaskara"), ("ମୁଁ ଭଲ ଅଛି।", "mu bhala achi."), ("ସମୟ", "samaya"), ("ପ\u{B5C}ା", "pada"), ("ଗ\u{B47}\u{B3E}ଟିଏ", "gotie"), ("ଅଫିସରେ ମିଟିଂ", "office re meeting"), ("୫ ok", "5 ok")])
+    assert wrong == []
+}
+
+test "Assamese sounds, common words and endings" {
+    let wrong = indic_check({ (t: str) -> str => assamese_text(t) }, [("ঘৰ", "ghor"), ("মই ভাল আছোঁ।", "moi bhal asong."), ("কৰিব", "koribo"), ("চাহ", "sah"), ("সময়", "xomoy"), ("শিক্ষা", "xikha"), ("অফিচত মিটিং আছে", "office ot meeting ase"), ("৭ ok", "7 ok")])
+    assert wrong == []
+}
+
+test "Singlish spelling, common words and loanwords" {
+    let wrong = indic_check({ (t: str) -> str => sinhala_text(t) }, [("කොහොමද?", "kohomada?"), ("මම ගෙදර යනවා", "mama gedara yanawa"), ("ශ්‍රී ලංකා", "shri lanka"), ("ක\u{DD9}\u{DCF}ළඹ", "kolamba"), ("ඔෆිස් එකේ මීටින් එකක්", "office eke meeting ekak"), ("Hello, ලංකාව 👍", "Hello, lankawa 👍"), ("", "")])
+    assert wrong == []
+}

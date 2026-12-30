@@ -1,0 +1,490 @@
+namespace pippo
+
+// What the windows show and what each action does to the files in the data
+// folder. No drawing here.
+
+pub const UI_SOURCE: str = "https://github.com/heysagnik/pippo"
+
+/// The select that is open.
+@derive(Copy, Eq, Show)
+pub enum UiMenu {
+    None
+    Microphone
+    Behavior
+    Language
+    Others
+    Retention
+    Letters
+}
+
+/// What the interface asks of the dictation thread.
+pub enum DriveOrder {
+    /// Listen for a new shortcut.
+    Record(ShortcutSlot)
+    /// Stop listening for one.
+    Rest
+    Apply(Settings)
+    /// Make the shortcuts work, or not.
+    Listen(bool)
+}
+
+/// What the user did, or what the dictation thread reports.
+pub enum UiMsg {
+    Open
+    Hide
+    Page(UiPage)
+    /// Looks for settings.
+    Find(str)
+    Quit
+    Show(Overlay)
+    Delivered { heard: Heard, app: str }
+    /// Make the shortcuts work, or not.
+    Listen(bool)
+    /// Whether they work now.
+    Listening(bool)
+    /// The microphone with this id; empty for the one Windows uses.
+    UseMicrophone(str)
+    ToggleAvoidBluetooth
+    ToggleMicReady
+    UsePlace(Place)
+    Sounds(bool)
+    ToggleSounds
+    UseSound(SoundKind)
+    /// Percentages from a slider; `done` once it is let go.
+    Volume { percent: u32, done: bool }
+    LowerTo { percent: u32, done: bool }
+    UseOthers(Others)
+    ToggleLogin
+    ToggleListenAtStart
+    ToggleCleanup
+    ToggleLowercase
+    ToggleFinalPeriod
+    ToggleRomanize
+    ToggleRomanizeBengali
+    /// The English letters switch of the language with this code.
+    ToggleLetters(str)
+    ToggleLearn
+    SearchWords(str)
+    /// Makes a learned word the user's own.
+    KeepWord(u64)
+    /// Lets a removed fix be learned again.
+    AllowAgain(u64)
+    ForgetLearned
+    CancelForget
+    SetupNext
+    SetupBack
+    /// Chooses a model by file, or drops it.
+    SetupPick(str)
+    SetupMore
+    SetupLogin
+    /// What the user changed in a pasted text.
+    Corrected(Vec<Correction>)
+    /// Recorded just now: how many samples, and the sum of their squares.
+    Level { power: f32, samples: u64 }
+    WordWritten { at: u64, text: str }
+    WordHeard { at: u64, text: str }
+    AddTerm
+    RemoveWord(u64)
+    Search(str)
+    Past(bool)
+    /// Opens a select, or closes it.
+    Menu(UiMenu)
+    /// Listens for a shortcut, or stops.
+    RecordShortcut(ShortcutSlot)
+    Recorded { slot: ShortcutSlot, step: RecorderStep }
+    UseMode(ShortcutMode)
+    Models(bool)
+    SearchModels(str)
+    UseModel(u64)
+    UseLanguage(Speech)
+    UseAuto
+    SpeechReady(Speech)
+    SpeechFailed(Speech)
+    Download(u64)
+    CancelDownload
+    Fetched(FetchResult)
+    DeleteModel(u64)
+    Keep(Retention)
+    ToggleRecordings
+    /// Transcribe the entry's recording once more.
+    Rehear(u64)
+    Reheard { id: u64, text: str, language: str }
+    Copy(u64)
+    Delete(u64)
+    Clear
+    CancelClear
+    OpenSource
+    OpenFolder
+    CheckUpdate
+    DownloadUpdate
+    CancelUpdate
+    /// Restart into the downloaded update.
+    InstallUpdate
+    /// How far the updater is.
+    Release(UpdateState)
+}
+
+/// What is left to the caller after an update.
+pub enum UiEffect {
+    None
+    /// The recognizer thread needs the new vocabulary or output steps.
+    Configure
+    Copy(str)
+    /// Open this address or folder in Windows.
+    Open(str)
+    Rehear(AsrAgain)
+    Fetch(SpeechFile)
+    CancelFetch
+    Update(UpdateOrder)
+    CancelUpdate
+    Install
+    Listen(bool)
+    /// Play the chosen sound.
+    Sound
+    /// Open pippo at login, or not.
+    Login(bool)
+    Quit
+}
+
+/// One vocabulary line: `heard => written`, or `written` alone.
+pub struct UiWord {
+    pub heard: str
+    pub written: str
+}
+
+pub struct UiMic {
+    pub id: str
+    pub bluetooth: bool
+    pub name: str
+}
+
+/// Reads the host's list of microphones.
+pub fn ui_mics(list: str) -> Vec<UiMic> {
+    let mics: Vec<UiMic> = []
+    for line in list.lines() {
+        let parts: Vec<str> = []
+        for part in line.split("\t") {
+            parts.push(part.clone())
+        }
+        if parts.len() == 3 {
+            mics.push(UiMic { id: parts[0].clone(), bluetooth: parts[1] == "1", name: parts[2].clone() })
+        }
+    }
+    mics
+}
+
+/// The files being downloaded, one after another.
+pub struct UiDownload {
+    pub files: Vec<SpeechFile>
+    /// The one on its way.
+    pub at: u64
+    /// The model asked for from the list, by its place in it.
+    pub model: Option<u64>
+}
+
+pub fn UiDownload.total(d: UiDownload) -> u64 {
+    let total: u64 = 0
+    for file in d.files {
+        total += file.bytes
+    }
+    total
+}
+
+pub struct UiModel {
+    priv folder: str
+    pub settings: Settings
+    pub history: History
+    pub words: Vec<UiWord>
+    pub learned: Learned
+    /// The vocabulary file could not be read, so it is never written.
+    pub words_locked: bool
+    pub open: bool
+    pub page: UiPage
+    /// The search for settings.
+    pub find: str
+    pub overlay: Overlay
+    pub words_query: str
+    /// Forget everything learned was pressed once.
+    pub forgetting: bool
+    /// The first run, until it is finished.
+    pub setup: Option<UiSetup>
+    pub menu: UiMenu
+    /// Listening for a new shortcut.
+    pub recording: Option<ShortcutSlot>
+    /// The keys held while recording, and why the last ones were refused.
+    pub recorder_held: Vec<str>
+    pub recorder_refusal: str
+    pub sounds_open: bool
+    /// Whether the shortcuts work.
+    pub listening: bool
+    /// Whether pippo opens at login.
+    pub login: bool
+    pub mics: Vec<UiMic>
+    /// Loudness for the microphone menu's meter, eased.
+    pub mic_level: f32
+    pub models: Vec<SpeechModel>
+    pub models_open: bool
+    pub models_query: str
+    /// Chosen, but still loading.
+    pub speech_next: Option<Speech>
+    pub download: Option<UiDownload>
+    /// How much of the file on its way is here.
+    pub fetched_bytes: u64
+    /// The updater's last report, the release it found, and how much of it is here.
+    pub release: Option<UpdateState>
+    pub offered: Option<Update>
+    pub release_bytes: u64
+    /// When to look for a newer release unasked, and whether that is under way: it
+    /// shows nothing unless it finds one.
+    pub check_at_ns: u64
+    pub checking_quietly: bool
+    pub past_open: bool
+    pub query: str
+    /// The entry being transcribed again; 0 when none is.
+    pub rehearing: u64
+    /// Clear was pressed once.
+    pub clearing: bool
+    /// The control the pointer holds down.
+    pub held: ui.Id
+    /// Where a menu opened now has room: above its select or not, and how much.
+    pub menu_up: bool
+    pub menu_h: f32
+    /// The most height the settings window may take.
+    pub tallest: f32
+    /// Windows is set to show no animations.
+    pub still: bool
+    pub wave: UiWave
+    /// What the indicator draws, which outlasts `overlay` while it leaves, and how
+    /// far it has come, 0 to 1.
+    pub hud: Overlay
+    pub hud_shown: f32
+    /// Whether the overlay has a window; it outlasts the indicator for a while.
+    pub hud_window: bool
+    /// Device pixels per point where the indicator shows.
+    pub hud_scale: f32
+    /// Windows is set to dark apps.
+    pub dark: bool
+    pub error: str
+}
+
+pub fn UiModel.load(folder: str, now_ms: u64) -> UiModel needs { std.sys.Fs } {
+    let settings = Settings.load("$folder/settings.json")
+    // Pruned below, so that what is dropped goes from the disk too.
+    let history = History.load("$folder/history.json", now_ms, .Forever)
+    let words: Vec<UiWord> = []
+    let locked = false
+    let path = "$folder/vocabulary.txt"
+    try {
+        if std.sys.Fs.exists(path)? {
+            for line in std.sys.Fs.read_text(path)?.lines() {
+                let entry = line.trim()
+                if !entry.is_empty() {
+                    words.push(ui_word(entry))
+                }
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => { locked = true },
+        std.Malformed { .. } => { locked = true },
+    }
+    let models = speech_models()
+    speech_scan(mut models, folder)
+    let setup = ui_setup_start(folder, models)
+    let m = UiModel {
+        menu: .None, recording: .None, recorder_held: [], recorder_refusal: "", sounds_open: false,
+        listening: settings.listen_at_start, login: false, mics: [], mic_level: 0.0,
+        models, models_open: false, models_query: "", speech_next: .None, download: .None, fetched_bytes: 0,
+        folder: folder.clone(), settings, history, words, learned: Learned.load("$folder/learned.json"), words_locked: locked,
+        open: true, page: .General, find: "", overlay: .Hidden, words_query: "", forgetting: false, setup,
+        release: .None, offered: .None, release_bytes: 0, check_at_ns: 0, checking_quietly: false,
+        past_open: false, query: "", rehearing: 0,
+        clearing: false, held: ui.NO_KEY, menu_up: false, menu_h: UI_MENU_H, tallest: UI_WINDOW_H, still: false, wave: UiWave.new(), hud: .Listening, hud_shown: 0.0, hud_window: false, hud_scale: 1.0, dark: false,
+        error: if locked { "vocabulary.txt cannot be read, so it is left untouched." } else { "" },
+    }
+    m.prune(now_ms)
+    m
+}
+
+/// Forgets the dictations that are too old to keep, here and on the disk.
+pub fn UiModel.prune(mut m: UiModel, now_ms: u64) needs { std.sys.Fs } {
+    let before = m.history.entries.len()
+    m.history.prune(now_ms, m.settings.history)
+    if m.history.entries.len() != before {
+        let error = m.error.clone()
+        ui_save_history(mut m)
+        if m.error.is_empty() {
+            m.error = error
+        }
+    }
+}
+
+pub fn UiModel.config(m: UiModel) -> AsrConfig {
+    let speech = m.speech_next.clone() ?? m.settings.speech.clone()
+    AsrConfig {
+        vocabulary: m.vocabulary_text(), processing: m.settings.output,
+        choices: if m.settings.auto { speech_choices(m.models, speech) } else { [] },
+        speech, keep_clips: m.settings.recordings && m.settings.history != .Off,
+    }
+}
+
+/// Moves the indicator on by `seconds` towards being shown or gone.
+pub fn UiModel.advance_hud(mut m: UiModel, seconds: f32) {
+    let showing = m.overlay != .Hidden && m.settings.place != .Off
+    if showing {
+        m.hud = m.overlay
+    }
+    let step = if m.still { 1.0 } else { seconds / UI_HUD_SECONDS }
+    m.hud_shown = if showing { std.num.min<f32>(m.hud_shown + step, 1.0) } else { std.num.max<f32>(m.hud_shown - step, 0.0) }
+}
+
+/// How long after the start pippo first looks for a newer release, and how often then.
+pub const UI_FIRST_CHECK_NS: u64 = 10000000000
+pub const UI_CHECK_NS: u64 = 86400000000000
+
+/// Whether the updater is at work, or done until the restart.
+pub fn UiModel.updating(m: UiModel) -> bool {
+    m.release is .Some(state) && (state is .Checking || state is .Downloading { .. } || state is .Ready)
+}
+
+/// Whether to look for a newer release now; true once each time it is due.
+pub fn UiModel.check_due(mut m: UiModel, now_ns: u64) -> bool {
+    if now_ns < m.check_at_ns {
+        return false
+    }
+    m.check_at_ns = now_ns + UI_CHECK_NS
+    if m.checking_quietly || m.updating() {
+        return false
+    }
+    m.checking_quietly = true
+    true
+}
+
+/// How much of the update is here.
+pub fn UiModel.release_percent(m: UiModel) -> u64 {
+    let .Some(update) = m.offered else { return 0 }
+    std.num.min<u64>(m.release_bytes * 100 / std.num.max<u64>(update.bytes, 1), 100)
+}
+
+/// Whether the settings found show instead of a page.
+pub fn UiModel.finding(m: UiModel) -> bool { !m.find.trim().is_empty() }
+
+/// The model in use.
+pub fn UiModel.model_index(m: UiModel) -> u64 { speech_index(m.models, m.settings.speech.model) ?? 0 }
+
+/// The language the English letters setting is about: "hi", "mr", or empty
+/// when neither is in use. Detection may hear Hindi whenever a model knows it.
+pub fn UiModel.romanizing(m: UiModel) -> str {
+    let speech = m.config()
+    if m.settings.auto {
+        for choice in speech.choices {
+            if speech_base(choice.language) == "hi" {
+                return "hi"
+            }
+        }
+        return ""
+    }
+    let base = speech_base(speech.speech.language)
+    if base == "hi" || base == "mr" { base } else { "" }
+}
+
+/// Whether Bengali is in use, so its English letters setting applies.
+pub fn UiModel.hears_bengali(m: UiModel) -> bool {
+    let speech = m.config()
+    if !m.settings.auto {
+        return speech_base(speech.speech.language) == "bn"
+    }
+    for choice in speech.choices {
+        if speech_base(choice.language) == "bn" {
+            return true
+        }
+    }
+    false
+}
+
+/// How much of the files being downloaded is here.
+pub fn UiModel.download_percent(m: UiModel) -> u64 {
+    let .Some(download) = m.download else { return 0 }
+    let here = m.fetched_bytes
+    for at in 0..download.at {
+        here += download.files[at].bytes
+    }
+    std.num.min<u64>(here * 100 / std.num.max<u64>(download.total(), 1), 100)
+}
+
+/// Takes a model that is here when the one chosen is gone.
+pub fn UiModel.settle_speech(mut m: UiModel) {
+    if m.models[m.model_index()].installed {
+        return
+    }
+    for model in m.models {
+        if model.installed {
+            m.settings.speech = model.start("", m.settings.speech.language)
+            break
+        }
+    }
+}
+
+/// The languages in use that have an English letters switch of their own.
+pub fn UiModel.letter_languages(m: UiModel) -> Vec<str> {
+    let config = m.config()
+    let used: Vec<str> = [config.speech.language.clone()]
+    if m.settings.auto {
+        used = []
+        for choice in config.choices {
+            used.push(choice.language.clone())
+        }
+    }
+    used.retain { code => letters_bit(code) != 0 }
+    used
+}
+
+/// Whether a meter of the microphone shows.
+pub fn UiModel.metering(m: UiModel) -> bool {
+    m.open && (m.menu == .Microphone || (m.setup is .Some(setup) && setup.step == .Microphone))
+}
+
+pub fn UiModel.begin_download(mut m: UiModel, move files: Vec<SpeechFile>, model: Option<u64>) -> UiEffect {
+    m.error = ""
+    m.fetched_bytes = 0
+    let first = SpeechFile { name: files[0].name.clone(), bytes: files[0].bytes, sha256: files[0].sha256.clone() }
+    m.download = .Some(UiDownload { files, at: 0, model })
+    .Fetch(first)
+}
+
+/// The vocabulary file's text; rows still empty are left out.
+pub fn UiModel.vocabulary_text(m: UiModel) -> str {
+    let lines: Vec<str> = []
+    for word in m.words {
+        let heard = word.heard.trim()
+        let written = word.written.trim()
+        if !heard.is_empty() {
+            lines.push("$heard => $written")
+        } else if !written.is_empty() {
+            lines.push(written.clone())
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn ui_word(entry: str) -> UiWord {
+    try {
+        let arrow = entry.find("=>")?
+        UiWord { heard: entry[0..arrow].trim().clone(), written: entry[arrow + 2..].trim().clone() }
+    } catch {
+        std.NotFound => UiWord { heard: "", written: entry.clone() },
+    }
+}
+
+/// How long ago `at_ms` was, for a history row.
+pub fn ui_age(at_ms: u64, now_ms: u64) -> str {
+    let minutes = now_ms.saturating_sub(at_ms) / 60000
+    if minutes < 1 {
+        "just now"
+    } else if minutes < 60 {
+        "$minutes min ago"
+    } else if minutes < 1440 {
+        "${minutes / 60} h ago"
+    } else {
+        "${minutes / 1440} d ago"
+    }
+}
