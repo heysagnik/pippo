@@ -1,21 +1,54 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import './globals.css';
+import { DESCRIPTION, REPO, RELEASES, SITE_URL, TITLE } from './site';
 
 const inter = localFont({ src: './fonts/InterVariable.ttf', variable: '--font-inter', weight: '100 900' });
 
 export const metadata: Metadata = {
-  title: 'pippo · Voice typing that runs on your computer',
-  description: 'Hold Left Alt, speak, release. pippo turns your speech into text on your own computer and pastes it into the focused app. Free and open source. For Windows now, with macOS and Linux coming.',
+  metadataBase: new URL(SITE_URL),
+  title: TITLE,
+  description: DESCRIPTION,
+  applicationName: 'pippo',
+  authors: [{ name: 'Sagnik Sahoo' }],
+  alternates: { canonical: '/' },
+  openGraph: { type: 'website', siteName: 'pippo', title: TITLE, description: DESCRIPTION, url: '/', locale: 'en_US' },
+  twitter: { card: 'summary_large_image', title: TITLE, description: DESCRIPTION },
   icons: { icon: [{ url: '/assets/pippo.svg', type: 'image/svg+xml' }] },
 };
 
 export const viewport: Viewport = { themeColor: '#ffffff' };
 
+const app = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'pippo',
+  description: DESCRIPTION,
+  url: SITE_URL,
+  applicationCategory: 'UtilitiesApplication',
+  operatingSystem: 'Windows',
+  downloadUrl: RELEASES,
+  license: `${REPO}/blob/main/LICENSE`,
+  sameAs: [REPO],
+  isAccessibleForFree: true,
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  author: { '@type': 'Person', name: 'Sagnik Sahoo' },
+  featureList: [
+    'Hold Left Alt to dictate',
+    'Speech recognition runs on your computer',
+    '73 languages, detected for each dictation among installed models',
+    'Types into the focused app',
+    'Learns small spelling corrections',
+  ],
+};
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={inter.variable}>
-      <body className="bg-canvas font-sans text-[17px] leading-relaxed text-ink antialiased">{children}</body>
+      <body className="bg-canvas font-sans text-[17px] leading-relaxed text-ink antialiased">
+        {children}
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(app) }} />
+      </body>
     </html>
   );
 }

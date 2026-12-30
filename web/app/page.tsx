@@ -2,9 +2,7 @@ import { Bento } from '@/components/bento';
 import { Footer } from '@/components/footer';
 import { Hero } from '@/components/hero';
 import { Nav } from '@/components/nav';
-
-const REPO = 'https://github.com/heysagnik/pippo';
-const RELEASES = `${REPO}/releases`;
+import { RELEASES, REPO } from './site';
 
 export default function Home() {
   return (

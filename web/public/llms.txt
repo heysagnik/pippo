@@ -1,0 +1,26 @@
+# pippo
+
+> Free, open source voice typing for Windows. Speech is recognized on the computer itself and pasted into the focused app. macOS and Linux versions are planned and not yet available.
+
+## How it works
+
+- Hold Left Alt (the shortcut can be changed), speak, release. The text is pasted into the app you are using.
+- Double-tap the shortcut to talk hands-free. Esc drops the recording. Ctrl+Alt+V pastes the last dictation again.
+- On first run you pick your languages, pippo downloads their speech models and checks your microphone.
+
+## Facts
+
+- Languages: 73. The language is detected for each dictation among the installed models.
+- Privacy: audio is turned into text on your machine and is not uploaded. pippo goes online to download speech models and to check GitHub once a day for a newer version.
+- Memory: one speech model is loaded at a time and dropped half a minute after the last dictation.
+- Size: the app is about 4 MB; a speech model is about 40 MB.
+- Vocabulary: a small spelling fix made twice is learned. This can be turned off.
+- Price: free, with no account or subscription. MIT license.
+- Speech recognition: TinyASR.
+
+## Links
+
+- [Website](https://pippo.sagnik.fun/)
+- [Downloads](https://github.com/heysagnik/pippo/releases)
+- [Source code](https://github.com/heysagnik/pippo)
+- [Report an issue](https://github.com/heysagnik/pippo/issues)
