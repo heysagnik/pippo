@@ -3,36 +3,25 @@ namespace pippo
 // What a GitHub release says, and whether it is worth installing.
 
 /// The version of this build; the same as in package.blood.
-pub const APP_VERSION: str = "0.1.0"
+pub const APP_VERSION: str = "0.1.1"
 
-pub const UPDATE_LATEST: str = "https://api.github.com/repos/heysagnik/pippo/releases/latest"
+/// Not GitHub's API, which refuses an address after 60 requests an hour: this
+/// page redirects to the latest release's, whose address ends in its tag.
+pub const UPDATE_LATEST: str = "https://github.com/heysagnik/pippo/releases/latest"
+priv const UPDATE_TAG: str = "https://github.com/heysagnik/pippo/releases/tag/"
 priv const UPDATE_ASSETS: str = "https://github.com/heysagnik/pippo/releases/download/"
 pub const UPDATE_SUMS: str = "SHA256SUMS"
 pub const UPDATE_EXE: str = "pippo.exe"
 
-@derive(Eq, Show, std.Json)
-pub struct UpdateAsset {
-    pub name: str
-    pub size: u64
-    pub browser_download_url: str
-}
-
-@derive(std.Json)
-priv struct ReleaseReply {
-    tag_name: str
-    body: Option<str>
-    assets: Vec<UpdateAsset>
-}
-
-/// A release that has everything an installation needs.
+/// A release, by where `UPDATE_LATEST` led.
 @derive(Eq, Show)
 pub struct Update {
     pub version: str
-    pub notes: str
-    /// Size of all its downloads.
-    pub bytes: u64
-    pub assets: Vec<UpdateAsset>
+    pub tag: str
 }
+
+/// The address of one of the release's files.
+pub fn update_url(update: Update, name: str) -> str { "$UPDATE_ASSETS${update.tag}/$name" }
 
 pub struct UpdateSum {
     pub name: str
@@ -100,32 +89,19 @@ pub fn version_newer(candidate: str, current: str) -> bool {
     a.pre.len() > b.pre.len()
 }
 
-/// The release in GitHub's reply; none if the reply is not usable.
-pub fn release_parse(reply: str) -> Option<Update> {
-    let .Ok(release) = try std.json.decode<ReleaseReply>(reply) else { return .None }
-    if semver_parse(release.tag_name) is .None {
+/// The release at the address `UPDATE_LATEST` redirected to; none unless it is
+/// one of this program's, tagged with a version.
+pub fn release_parse(location: str) -> Option<Update> {
+    let address = location.trim()
+    if !address.starts_with(UPDATE_TAG) {
         return .None
     }
-    let bytes: u64 = 0
-    let has_sums = false
-    let has_exe = false
-    for asset in release.assets {
-        if !asset.browser_download_url.starts_with(UPDATE_ASSETS) {
-            return .None
-        }
-        if asset.name == UPDATE_SUMS {
-            has_sums = true
-        }
-        if asset.name == UPDATE_EXE {
-            has_exe = true
-        }
-        bytes += asset.size
-    }
-    if !has_sums || !has_exe {
+    let tag = address[UPDATE_TAG.len()..address.len()].clone()
+    if tag.contains("/") || tag.contains("?") || tag.contains("#") || tag.contains("%") || semver_parse(tag) is .None {
         return .None
     }
-    let version = if release.tag_name.starts_with("v") { release.tag_name[1..release.tag_name.len()].clone() } else { release.tag_name.clone() }
-    .Some(Update { version, notes: release.body.clone() ?? "", bytes, assets: release.assets.clone() })
+    let version = if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag.clone() }
+    .Some(Update { version, tag })
 }
 
 /// The files of a release and their hashes, from `sha256sum` output. None unless

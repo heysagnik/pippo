@@ -65,6 +65,7 @@ pub shareable extern service NativeHost {
     fn download_received() -> u64 = "pippo_host_download_received"
 
     fn update_download(url: std.ffi.CStr, path: std.ffi.CStr) -> i32 = "pippo_host_update_download"
+    fn update_latest(url: std.ffi.CStr, path: std.ffi.CStr) -> i32 = "pippo_host_update_latest"
     fn update_begin() = "pippo_host_update_begin"
     fn update_cancel() = "pippo_host_update_cancel"
     fn update_received() -> u64 = "pippo_host_update_received"

@@ -1,6 +1,6 @@
 namespace pippo
 
-// The update thread: asks GitHub for the latest release when told to, and stages
+// The update thread: asks github.com for the latest release when told to, and stages
 // its files, checked, for the restart that installs them.
 
 pub enum UpdateOrder {
@@ -11,6 +11,8 @@ pub enum UpdateOrder {
 @derive(Copy, Eq, Show)
 pub enum UpdateError {
     Offline
+    /// GitHub answered, but would not serve the request, as when rate limited.
+    Refused
     /// The release is not one this program can install.
     Invalid
     /// A download did not have the release's hash.
@@ -26,7 +28,7 @@ pub enum UpdateState {
     UpToDate
     NoReleases
     Available(Update)
-    Downloading { bytes: u64 }
+    Downloading
     /// Staged; `NativeHost.update_request` and quitting installs it.
     Ready
     Failed(UpdateError)
@@ -39,13 +41,15 @@ priv fn update_code(code: i32) -> UpdateError {
     match code {
         2 => .Cancelled,
         3 => .Unsaved,
+        5 => .Refused,
         _ => .Offline,
     }
 }
 
-/// `fetch` saves a URL to a path and returns a `pippo_host_download` code.
+/// `fetch` saves a URL to a path and returns a `pippo_host_download` code; for
+/// `UPDATE_LATEST` it saves the address redirected to.
 pub fn update_check(folder: str, fetch: (str, str) -> i32) -> UpdateState needs { std.sys.Fs } {
-    let reply = "$folder\\update\\latest.json"
+    let reply = "$folder\\update\\latest.txt"
     try {
         std.sys.Fs.make_dir_all("$folder\\update")?
         let code = fetch(UPDATE_LATEST, reply)
@@ -57,21 +61,16 @@ pub fn update_check(folder: str, fetch: (str, str) -> i32) -> UpdateState needs 
         }
         let text = std.sys.Fs.read_text(reply)?
         std.sys.Fs.remove(reply)?
+        // With nothing released, the redirect leads to the list of releases.
+        if text.trim().ends_with("/releases") {
+            return .NoReleases
+        }
         let .Some(update) = release_parse(text) else { return .Failed(.Invalid) }
         if version_newer(update.version, APP_VERSION) { .Available(update) } else { .UpToDate }
     } catch {
         std.sys.IoError { .. } => .Failed(.Unsaved),
         std.Malformed { .. } => .Failed(.Invalid),
     }
-}
-
-priv fn update_url(update: Update, name: str) -> Option<str> {
-    for asset in update.assets {
-        if asset.name == name {
-            return .Some(asset.browser_download_url.clone())
-        }
-    }
-    .None
 }
 
 priv fn update_clear(staged: str) needs { std.sys.Fs } {
@@ -87,8 +86,7 @@ priv fn update_fill(folder: str, update: Update, fetch: (str, str) -> i32) -> Up
     try {
         std.sys.Fs.make_dir_all(staged)?
         update_clear(staged)
-        let .Some(sums_url) = update_url(update, UPDATE_SUMS) else { return .Failed(.Invalid) }
-        let code = fetch(sums_url, list)
+        let code = fetch(update_url(update, UPDATE_SUMS), list)
         if code != 0 {
             return .Failed(update_code(code))
         }
@@ -96,9 +94,8 @@ priv fn update_fill(folder: str, update: Update, fetch: (str, str) -> i32) -> Up
         std.sys.Fs.remove(list)?
         let .Some(sums) = sums_parse(text) else { return .Failed(.Invalid) }
         for sum in sums {
-            let .Some(url) = update_url(update, sum.name) else { return .Failed(.Invalid) }
             let path = "$staged\\${sum.name}"
-            let got = fetch(url, path)
+            let got = fetch(update_url(update, sum.name), path)
             if got != 0 {
                 return .Failed(update_code(got))
             }
@@ -126,7 +123,9 @@ pub fn update_download(folder: str, update: Update, fetch: (str, str) -> i32) ->
 priv fn update_fetch(url: str, path: str) -> i32 needs { NativeHost } {
     provide { std.mem.Arena } {
         try {
-            NativeHost.update_download(std.ffi.CStr.from_str(url)?, std.ffi.CStr.from_str(path)?)
+            let from = std.ffi.CStr.from_str(url)?
+            let to = std.ffi.CStr.from_str(path)?
+            if url == UPDATE_LATEST { NativeHost.update_latest(from, to) } else { NativeHost.update_download(from, to) }
         } catch {
             std.Malformed { .. } => 1,
         }
@@ -145,7 +144,7 @@ pub fn update_worker(folder: str, orders: std.sync.Channel<UpdateOrder>, states:
                 update_check(folder, { url, path => update_fetch(url, path) })
             },
             .Download(update) => {
-                let _ = states.try_send(.Downloading { bytes: update.bytes })
+                let _ = states.try_send(.Downloading)
                 update_download(folder, update, { url, path => update_fetch(url, path) })
             },
         }

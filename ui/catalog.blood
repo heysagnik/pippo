@@ -315,11 +315,12 @@ priv fn ui_update_words(m: UiModel) -> (str, str) {
         .Checking => ("Checking for updates…", "Asking GitHub"),
         .UpToDate => ("Up to date", "$APP_VERSION is the newest version"),
         .NoReleases => ("No updates", "Nothing has been released yet"),
-        .Available(update) => ("Version ${update.version} is available", "${update.bytes / 1000000 + 1} MB to download"),
-        .Downloading { .. } => ("Downloading version $version", "${m.release_percent()}%"),
+        .Available(update) => ("Version ${update.version} is available", "Download it, then restart to install"),
+        .Downloading => ("Downloading version $version", "${m.release_bytes / 1000000} MB so far"),
         .Ready => ("Version $version is ready", "Restart pippo to install it"),
         .Failed(why) => ("The update failed", match why {
             .Offline => "Check your connection and try again",
+            .Refused => "GitHub is not answering right now. Try again later",
             .Invalid => "This release cannot be installed",
             .Damaged => "The download was damaged",
             .Unsaved => "The files could not be saved",
@@ -337,7 +338,7 @@ priv fn ui_update_actions(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
         .Checking => {},
         .UpToDate | .NoReleases => ui_button(mut v, "again", "Check again", t, t.text, .CheckUpdate),
         .Available(_) => ui_primary_button(mut v, "download", "Download", t, .DownloadUpdate),
-        .Downloading { .. } => ui_button(mut v, "cancel", "Cancel", t, t.text, .CancelUpdate),
+        .Downloading => ui_button(mut v, "cancel", "Cancel", t, t.text, .CancelUpdate),
         .Ready => ui_primary_button(mut v, "restart", "Restart to update", t, .InstallUpdate),
         .Failed(_) => ui_button(mut v, "retry", "Try again", t, t.text, .CheckUpdate),
     }

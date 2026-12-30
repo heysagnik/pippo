@@ -1,10 +1,8 @@
 namespace pippo
 
-priv const TEST_BASE: str = "https://github.com/heysagnik/pippo/releases/download/v9.0.0/"
+priv const TEST_TAGS: str = "https://github.com/heysagnik/pippo/releases/tag/"
 
-priv fn test_release(tag: str) -> str {
-    "{\"tag_name\":\"$tag\",\"body\":\"notes\",\"draft\":false,\"assets\":[{\"name\":\"pippo.exe\",\"size\":3,\"browser_download_url\":\"${TEST_BASE}pippo.exe\"},{\"name\":\"SHA256SUMS\",\"size\":76,\"browser_download_url\":\"${TEST_BASE}SHA256SUMS\"}]}"
-}
+priv fn test_release(tag: str) -> str { "$TEST_TAGS$tag" }
 
 priv fn test_sha(text: str) -> str {
     let plain = std.bytes.of_str(text)
@@ -17,8 +15,13 @@ priv fn test_sha(text: str) -> str {
 }
 
 priv fn test_serve(url: str, path: str, sha256: str) -> i32 needs { std.sys.Fs } {
-    let body = if url == UPDATE_LATEST { test_release("v9.0.0") } else if url.ends_with(UPDATE_SUMS) { "$sha256  pippo.exe\n" } else { "new" }
+    let body = if url == UPDATE_LATEST { test_release("v9.0.0") } else if url.ends_with("/download/v9.0.0/SHA256SUMS") { "$sha256  pippo.exe\n" } else { "new" }
     let .Ok(_) = try std.sys.write_text(path, body) else { return 3 }
+    0
+}
+
+priv fn test_serve_text(path: str, text: str) -> i32 needs { std.sys.Fs } {
+    let .Ok(_) = try std.sys.write_text(path, text) else { return 3 }
     0
 }
 
@@ -41,12 +44,13 @@ test "a release is read only when it can be installed" {
         return
     }
     assert update.version == "9.0.0"
-    assert update.notes == "notes"
-    assert update.bytes == 79
+    assert update.tag == "v9.0.0"
+    assert update_url(update, UPDATE_EXE) == "https://github.com/heysagnik/pippo/releases/download/v9.0.0/pippo.exe"
     assert release_parse(test_release("nightly")) is .None
-    assert release_parse(test_release("v9.0.0").replace(UPDATE_SUMS, "other")) is .None
-    assert release_parse(test_release("v9.0.0").replace("https://github.com/", "http://github.com/")) is .None
-    assert release_parse("{}") is .None
+    assert release_parse(test_release("v9.0.0/../../x")) is .None
+    assert release_parse(test_release("v9.0.0").replace("https://", "http://")) is .None
+    assert release_parse(test_release("v9.0.0").replace("heysagnik", "someone")) is .None
+    assert release_parse("") is .None
 }
 
 test "a checksum list names only plain files, the program among them" {
@@ -66,6 +70,9 @@ test "check reports what GitHub says" {
     provide { std.sys.MemFs } {
         assert update_check("/p", { _, _ => 4 }) == .NoReleases
         assert update_check("/p", { _, _ => 1 }) == .Failed(.Offline)
+        assert update_check("/p", { _, _ => 5 }) == .Failed(.Refused)
+        let none = update_check("/p", { _, path => test_serve_text(path, "https://github.com/heysagnik/pippo/releases") })
+        assert none == .NoReleases
         let state = update_check("/p", { url, path => test_serve(url, path, "") })
         assert state is .Available(_)
     }

@@ -475,7 +475,7 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             if m.release is .Some(.Available(update)) {
                 let order: UpdateOrder = .Download(update.clone())
                 m.release_bytes = 0
-                m.release = .Some(.Downloading { bytes: update.bytes })
+                m.release = .Some(.Downloading)
                 return .Update(move order)
             }
         },

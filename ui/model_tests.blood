@@ -155,13 +155,12 @@ test "About opens the source code and the data folder" {
 test "an update is checked for, downloaded, cancelled and installed" {
     provide { std.sys.MemFs } {
         let m = UiModel.load("/d", 0)
-        let found = Update { version: "9.0.0", notes: "", bytes: 200, assets: [] }
+        let found = Update { version: "9.0.0", tag: "v9.0.0" }
         assert m.update(.CheckUpdate, 0) is .Update(.Check)
         assert m.update(.CheckUpdate, 0) is .None
         let _ = m.update(.Release(.Available(found.clone())), 0)
         assert m.update(.DownloadUpdate, 0) is .Update(.Download(_))
         m.release_bytes = 50
-        assert m.release_percent() == 25
         assert m.update(.InstallUpdate, 0) is .None
         assert m.update(.CancelUpdate, 0) is .CancelUpdate
         let _ = m.update(.Release(.Failed(.Cancelled)), 0)
@@ -186,7 +185,7 @@ test "pippo looks for updates after the start and then daily" {
         assert m.check_due(first + UI_CHECK_NS)
         let _ = m.update(.Release(.NoReleases), 0)
         // Not while an update is being fetched, and then not until a day later.
-        m.release = .Some(.Downloading { bytes: 1 })
+        m.release = .Some(.Downloading)
         assert !m.check_due(first + 2 * UI_CHECK_NS)
         m.release = .None
         assert !m.check_due(first + 2 * UI_CHECK_NS + 1)
@@ -211,7 +210,7 @@ test "a check nobody asked for shows only a newer release" {
         let _ = m.update(.Release(.UpToDate), 0)
         assert m.release == .Some(.UpToDate)
         assert m.check_due(m.check_at_ns)
-        let found = Update { version: "9.0.0", notes: "", bytes: 200, assets: [] }
+        let found = Update { version: "9.0.0", tag: "v9.0.0" }
         let _ = m.update(.Release(.Available(found.clone())), 0)
         assert m.release == .Some(.Available(found.clone())) && m.offered == .Some(found)
     }

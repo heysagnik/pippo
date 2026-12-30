@@ -65,7 +65,7 @@ int32_t  pippo_host_clipboard_restore(uint32_t expected_seq);
 
 // Fetches an https URL to a file; both are UTF-8. Blocks. Call begin first, from
 // the thread that may cancel. 0 ok, 1 network or server error, 2 cancelled, 3 cannot write,
-// 4 not found
+// 4 not found, 5 refused (any other status, as when rate limited)
 int32_t  pippo_host_download(const char *url, const char *path);
 void     pippo_host_download_begin(void);
 void     pippo_host_download_cancel(void);
@@ -73,6 +73,8 @@ uint64_t pippo_host_download_received(void); // bytes so far
 
 // The same for the updater, so that it and a model download do not mix.
 int32_t  pippo_host_update_download(const char *url, const char *path);
+// Saves where url redirects to instead of following it.
+int32_t  pippo_host_update_latest(const char *url, const char *path);
 void     pippo_host_update_begin(void);
 void     pippo_host_update_cancel(void);
 uint64_t pippo_host_update_received(void);

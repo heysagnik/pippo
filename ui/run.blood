@@ -256,7 +256,7 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
             NativeHost.update_begin()
             let _ = updates.try_send(.Check)
         }
-        if m.release is .Some(.Downloading { .. }) {
+        if m.release is .Some(.Downloading) {
             let received = NativeHost.update_received()
             if received != m.release_bytes {
                 m.release_bytes = received

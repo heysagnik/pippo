@@ -1,6 +1,6 @@
 Package {
     name: "pippo"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "pippo.main"
     windows: Windows { icon: "assets/pippo.ico", product: "pippo", description: "pippo voice typing" }
     deps: [

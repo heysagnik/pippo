@@ -230,7 +230,7 @@ pub struct UiModel {
     pub download: Option<UiDownload>
     /// How much of the file on its way is here.
     pub fetched_bytes: u64
-    /// The updater's last report, the release it found, and how much of it is here.
+    /// The updater's last report, the release it found, and the bytes of it here.
     pub release: Option<UpdateState>
     pub offered: Option<Update>
     pub release_bytes: u64
@@ -343,7 +343,7 @@ pub const UI_CHECK_NS: u64 = 86400000000000
 
 /// Whether the updater is at work, or done until the restart.
 pub fn UiModel.updating(m: UiModel) -> bool {
-    m.release is .Some(state) && (state is .Checking || state is .Downloading { .. } || state is .Ready)
+    m.release is .Some(state) && (state is .Checking || state is .Downloading || state is .Ready)
 }
 
 /// Whether to look for a newer release now; true once each time it is due.
@@ -357,12 +357,6 @@ pub fn UiModel.check_due(mut m: UiModel, now_ns: u64) -> bool {
     }
     m.checking_quietly = true
     true
-}
-
-/// How much of the update is here.
-pub fn UiModel.release_percent(m: UiModel) -> u64 {
-    let .Some(update) = m.offered else { return 0 }
-    std.num.min<u64>(m.release_bytes * 100 / std.num.max<u64>(update.bytes, 1), 100)
 }
 
 /// Whether the settings found show instead of a page.

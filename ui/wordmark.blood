@@ -1,6 +1,6 @@
 namespace pippo
 
-// The pippo mark, a liquid wave on a dark tile as in assets\pippo.svg, and the
+// The pippo mark, a liquid wave on a dark tile as in assets\pippo.ico, and the
 // wordmark, stroke for stroke as in assets\wordmark-dark.svg.
 
 pub const UI_WORDMARK_H: f32 = 22.0
@@ -23,66 +23,79 @@ pub fn ui_wordmark(mut v: ui.View<UiMsg>, key: str, ink: ui.Color) {
     v.describe_label("pippo")
 }
 
-/// The wave's top and bottom edges between its round ends, from left to right:
-/// each segment's start, two handles and end, in the drawing's 1024 square.
-priv const MARK_TOP: [f32; 64] = [
-    309.0, 451.0, 333.1, 451.0, 330.5, 479.0, 352.0, 479.0,
-    352.0, 479.0, 377.0, 479.0, 374.0, 315.0, 402.0, 315.0,
-    402.0, 315.0, 432.8, 315.0, 429.5, 493.0, 457.0, 493.0,
-    457.0, 493.0, 484.5, 493.0, 481.2, 421.0, 512.0, 421.0,
-    512.0, 421.0, 542.2, 421.0, 539.0, 505.0, 566.0, 505.0,
-    566.0, 505.0, 592.0, 505.0, 588.9, 369.0, 618.0, 369.0,
-    618.0, 369.0, 646.0, 369.0, 643.0, 473.0, 668.0, 473.0,
-    668.0, 473.0, 690.5, 473.0, 687.8, 445.0, 713.0, 445.0,
+/// The wave's top and bottom edges from left to right, as in the small sizes of
+/// assets\pippo.ico: each segment's start, two handles and end, in a 64 square.
+priv const MARK_TOP: [f32; 48] = [
+    9.8, 32.5, 9.8, 29.5, 11.9, 27.0, 14.6, 27.0,
+    14.6, 27.0, 18.0, 27.0, 18.5, 30.0, 22.0, 30.0,
+    22.0, 30.0, 26.0, 30.0, 25.8, 18.0, 30.2, 18.0,
+    30.2, 18.0, 34.8, 18.0, 35.0, 31.0, 39.5, 31.0,
+    39.5, 31.0, 43.5, 31.0, 44.0, 26.0, 48.0, 26.0,
+    48.0, 26.0, 51.4, 26.0, 54.2, 30.5, 54.2, 36.0,
 ]
-priv const MARK_BOTTOM: [f32; 64] = [
-    309.0, 533.0, 333.1, 533.0, 330.5, 513.0, 352.0, 513.0,
-    352.0, 513.0, 377.0, 513.0, 374.0, 599.0, 402.0, 599.0,
-    402.0, 599.0, 432.8, 599.0, 429.5, 529.0, 457.0, 529.0,
-    457.0, 529.0, 484.5, 529.0, 481.2, 709.0, 512.0, 709.0,
-    512.0, 709.0, 542.2, 709.0, 539.0, 541.0, 566.0, 541.0,
-    566.0, 541.0, 592.0, 541.0, 588.9, 593.0, 618.0, 593.0,
-    618.0, 593.0, 646.0, 593.0, 643.0, 507.0, 668.0, 507.0,
-    668.0, 507.0, 690.5, 507.0, 687.8, 529.0, 713.0, 529.0,
+priv const MARK_BOTTOM: [f32; 48] = [
+    9.8, 32.5, 9.8, 35.5, 11.9, 38.0, 14.6, 38.0,
+    14.6, 38.0, 18.0, 38.0, 18.5, 36.0, 22.0, 36.0,
+    22.0, 36.0, 26.0, 36.0, 25.8, 44.3, 30.2, 44.3,
+    30.2, 44.3, 34.8, 44.3, 35.0, 37.0, 39.5, 37.0,
+    39.5, 37.0, 43.5, 37.0, 44.0, 46.0, 48.0, 46.0,
+    48.0, 46.0, 51.4, 46.0, 54.2, 41.5, 54.2, 36.0,
 ]
-/// Triangle pairs per segment; a canvas takes 128 triangles.
-priv const MARK_STEPS: u64 = 6
+/// Upright strokes that fill the wave. Triangles are not used: their edges show as
+/// stripes and hairs.
+priv const MARK_COLUMNS: u64 = 96
 
 /// The program's icon, `size` points square.
 pub fn ui_mark(mut v: ui.View<UiMsg>, key: str, size: f32) {
     let tile = v.style(ui.Style { bg: .Some(ui_hex(0x07070f)), radius: 0.22 * size, border_w: 1.0, border: .Some(ui_hex(0x2c2a55)) })
     v.row(key, ui.Box { style: tile, w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
         v.canvas("wave", ui.Size { w: size, h: size }) { mut c, _t =>
-            // The drawing's tile starts 100 in and is 824 wide.
-            let scale = size / 824.0
+            let scale = size / 64.0
             let ink = ui_hex(0xf6f6fa)
-            for segment in 0u64..8 {
-                let top = ui_mark_at(MARK_TOP, segment, 0.0, scale)
-                let bottom = ui_mark_at(MARK_BOTTOM, segment, 0.0, scale)
-                for step in 1u64..MARK_STEPS + 1 {
-                    let part = step.to_f32() / MARK_STEPS.to_f32()
-                    let next_top = ui_mark_at(MARK_TOP, segment, part, scale)
-                    let next_bottom = ui_mark_at(MARK_BOTTOM, segment, part, scale)
-                    c.tri_solid(top, next_top, bottom, ink, 0)
-                    c.tri_solid(next_top, next_bottom, bottom, ink, 0)
-                    top = next_top
-                    bottom = next_bottom
-                }
+            let fill = ui.canvas.StrokeStyle { width: 1.8, ink, caps: ui.CAP_ROUND }
+            let left = MARK_TOP[0] * scale + 0.9
+            let right = MARK_TOP[46] * scale - 0.9
+            for column in 0u64..MARK_COLUMNS + 1 {
+                let x = left + (right - left) * column.to_f32() / MARK_COLUMNS.to_f32()
+                let (top, bottom) = ui_mark_span(x / scale)
+                let middle = (top + bottom) * scale / 2.0
+                let from = std.num.min<f32>(top * scale + 1.35, middle)
+                let to = std.num.max<f32>(bottom * scale - 1.35, middle)
+                c.line(ui.canvas.Pt.new(x, from), ui.canvas.Pt.new(x, to), fill)
             }
-            let ends: [f32; 2] = [309.0, 713.0]
-            for end in 0u64..2 {
-                let radius: f32 = if end == 0 { 39.0 } else { 40.0 }
-                let center = ui.canvas.Pt.new((ends[end] - 100.0) * scale, (if end == 0 { 492.0f32 } else { 487.0 } - 100.0) * scale)
-                let pen = ui.canvas.StrokeStyle { width: 2.0 * radius * scale, ink, caps: ui.CAP_ROUND }
-                c.line(center, center, pen)
+            // One smooth edge along the contour.
+            let pen = ui.canvas.StrokeStyle { width: 1.5, ink, caps: ui.CAP_ROUND }
+            for segment in 0u64..6 {
+                ui_mark_edge(mut c, MARK_TOP, segment, scale, pen)
+                ui_mark_edge(mut c, MARK_BOTTOM, segment, scale, pen)
             }
         }
     }
     v.describe_label("pippo")
 }
 
+/// The wave's top and bottom at `x`, both in the 64 square.
+priv fn ui_mark_span(x: f32) -> (f32, f32) {
+    let segment: u64 = 0
+    while segment < 5 && MARK_TOP[segment * 8 + 6] < x {
+        segment += 1
+    }
+    // Both edges share their x values, so one `part` serves them.
+    let low: f32 = 0.0
+    let high: f32 = 1.0
+    for _ in 0u64..16 {
+        let part = (low + high) / 2.0
+        if ui_mark_at(MARK_TOP, segment, part).x < x {
+            low = part
+        } else {
+            high = part
+        }
+    }
+    (ui_mark_at(MARK_TOP, segment, low).y, ui_mark_at(MARK_BOTTOM, segment, low).y)
+}
+
 /// The point `part` of the way along a segment of the wave's edge.
-priv fn ui_mark_at(edge: [f32; 64], segment: u64, part: f32, scale: f32) -> ui.canvas.Pt {
+priv fn ui_mark_at(edge: [f32; 48], segment: u64, part: f32) -> ui.canvas.Pt {
     let at = segment * 8
     let rest = 1.0 - part
     let weights: [f32; 4] = [rest * rest * rest, 3.0 * rest * rest * part, 3.0 * rest * part * part, part * part * part]
@@ -92,7 +105,12 @@ priv fn ui_mark_at(edge: [f32; 64], segment: u64, part: f32, scale: f32) -> ui.c
         x += weights[i] * edge[at + 2 * i]
         y += weights[i] * edge[at + 2 * i + 1]
     }
-    ui.canvas.Pt.new((x - 100.0) * scale, (y - 100.0) * scale)
+    ui.canvas.Pt.new(x, y)
+}
+
+priv fn ui_mark_edge(mut c: ui.canvas.Ctx, edge: [f32; 48], segment: u64, scale: f32, pen: ui.canvas.StrokeStyle) {
+    let at = segment * 8
+    c.cubic_bezier(ui.canvas.Pt.new(edge[at] * scale, edge[at + 1] * scale), ui.canvas.Pt.new(edge[at + 2] * scale, edge[at + 3] * scale), ui.canvas.Pt.new(edge[at + 4] * scale, edge[at + 5] * scale), ui.canvas.Pt.new(edge[at + 6] * scale, edge[at + 7] * scale), pen)
 }
 
 /// A p `x` along, its stem down to `foot`.
