@@ -387,29 +387,3 @@ test "a correction made twice joins the vocabulary and removing it sticks" {
         assert m.words.is_empty()
     }
 }
-
-test "a Store copy leaves updates to the Store" {
-    provide { std.sys.MemFs } {
-        let m = UiModel.load("/d", 0)
-        assert ui_page_settings(.About, m).contains(.Updates)
-        m.packaged = true
-        assert !ui_page_settings(.About, m).contains(.Updates)
-        assert !m.check_due(UI_CHECK_NS)
-        m.packaged = false
-        assert m.check_due(UI_CHECK_NS)
-    }
-}
-
-test "a Store copy that cannot open at login says where to turn it on" {
-    provide { std.sys.MemFs } {
-        let m = UiModel.load("/d", 0)
-        m.open = false
-        m.login_done(true, false, false)
-        assert m.error == "Windows did not save that." && !m.open
-        m.packaged = true
-        m.login_done(true, false, false)
-        assert m.error.contains("Apps > Startup") && m.open && !m.login
-        m.login_done(true, true, true)
-        assert m.error.is_empty() && m.login
-    }
-}

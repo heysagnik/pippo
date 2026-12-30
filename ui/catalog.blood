@@ -102,10 +102,6 @@ pub fn ui_page_settings(page: UiPage, m: UiModel) -> Vec<UiSetting> {
         .History => [.Past, .Retention, .Recordings, .ClearHistory],
         .About => [.Pippo, .Updates, .Source, .DataFolder, .Credits],
     }
-    // The Store updates a packaged copy.
-    if m.packaged {
-        settings.retain { s => s != .Updates }
-    }
     if m.romanizing().is_empty() {
         settings.retain { s => s != .Romanize }
     }

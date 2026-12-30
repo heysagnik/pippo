@@ -42,16 +42,15 @@ const sections: { title: string; text?: string; items?: string[] }[] = [
       'Recordings, only if you turned them on. They are deleted with their history entries.',
       'Your vocabulary and what was learned from corrections, the downloaded speech models, and a small file used to restore other apps’ volume.',
       'These files are not encrypted by pippo. Anyone or any program with access to your Windows account can read them.',
-      'The direct download keeps them in %LOCALAPPDATA%\\pippo; delete that folder to remove them. The Microsoft Store version keeps them in its app data folder, which Windows removes when you uninstall pippo. In both, the settings window can open the folder.',
+      'They are kept in %LOCALAPPDATA%\\pippo; delete that folder to remove them. The settings window can open it.',
     ],
   },
   {
     title: 'When pippo goes online',
     items: [
       'Speech models are downloaded from Hugging Face (huggingface.co) when you set up pippo or choose to download a language.',
-      'The direct download asks GitHub for a newer version after it starts and about once a day, and downloads an update from GitHub when you ask it to. The Microsoft Store version does not do this; the Store updates it.',
+      'pippo asks GitHub for a newer version after it starts and about once a day, and downloads an update from GitHub when you ask it to.',
       'As with any download, Hugging Face and GitHub receive your IP address and ordinary request details, under their own privacy policies. No audio, text or identifier from pippo is included.',
-      'If you got pippo from the Microsoft Store, Microsoft handles the download and its statistics under Microsoft’s privacy statement.',
     ],
   },
   {
@@ -69,7 +68,7 @@ export default function Privacy() {
     <main className="mx-auto max-w-[68ch] px-5 py-16">
       <a href="/" className="text-muted underline">pippo</a>
       <h1 className="mt-6 text-4xl font-semibold tracking-tight">Privacy policy</h1>
-      <p className="mt-2 text-muted">For pippo, voice typing for Windows, by Sagnik Sahoo. Last updated 30 December 2026.</p>
+      <p className="mt-2 text-muted">For pippo, voice typing for Windows, by Sagnik Sahoo. Last updated 31 December 2026.</p>
 
       {sections.map(({ title, text, items }) => (
         <section key={title} className="mt-10">

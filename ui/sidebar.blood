@@ -73,7 +73,7 @@ priv fn ui_foot(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
         if !t.narrow() {
             ui_text(mut v, "version", "v$APP_VERSION", .Fill, ui_small(), t.faint)
         }
-        if m.offered is .None || m.packaged {
+        if m.offered is .None {
             return
         }
         if t.narrow() {

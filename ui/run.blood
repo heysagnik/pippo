@@ -133,7 +133,8 @@ priv fn ui_apply(mut m: UiModel, move msg: UiMsg, configs: std.sync.Channel<AsrC
         .Sound => NativeHost.sound(host_sound(m.settings.sounds.kind), 0, m.settings.sounds.volume),
         .Login(on) => {
             let saved = NativeHost.login_set(if on { 1 } else { 0 }) != 0
-            m.login_done(on, saved, NativeHost.login_get() != 0)
+            m.login = NativeHost.login_get() != 0
+            m.error = if saved { "" } else { "Windows did not save that." }
         },
         .Quit => return true,
     }
@@ -205,7 +206,6 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
     m.still = NativeHost.still() != 0
     m.open = NativeHost.at_login() == 0 || m.setup is .Some(_)
     m.login = NativeHost.login_get() != 0
-    m.packaged = NativeHost.packaged() != 0
     m.tallest = NativeHost.work_height().to_f32()
     m.mics = ui_list_mics()
     ui_choose_mic(m.settings)

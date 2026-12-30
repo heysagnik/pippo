@@ -80,8 +80,6 @@ pub shareable extern service NativeHost {
     fn sound(kind: u32, ending: u32, percent: u32) = "pippo_host_sound"
     fn quiet(mode: u32, percent: u32) = "pippo_host_quiet"
 
-    fn packaged() -> u32 = "pippo_host_packaged"
-    fn package_family(mut out: [u8]) -> std.ffi.CSize = "pippo_host_package_family"
     fn login_get() -> u32 = "pippo_host_login_get"
     fn login_set(on: u32) -> u32 = "pippo_host_login_set"
     fn at_login() -> u32 = "pippo_host_at_login"

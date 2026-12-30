@@ -22,7 +22,6 @@ static int login_command(wchar_t *out) {
 uint32_t pippo_host_login_get(void) {
     wchar_t want[MAX_PATH + 16], have[MAX_PATH + 16];
     DWORD size = sizeof(have);
-    if (pippo_host_packaged()) return pippo_startup_get();
     return login_command(want) &&
            RegGetValueW(HKEY_CURRENT_USER, run_key, L"pippo", RRF_RT_REG_SZ, NULL, have, &size) == ERROR_SUCCESS &&
            lstrcmpiW(want, have) == 0;
@@ -30,7 +29,6 @@ uint32_t pippo_host_login_get(void) {
 
 uint32_t pippo_host_login_set(uint32_t on) {
     wchar_t command[MAX_PATH + 16];
-    if (pippo_host_packaged()) return pippo_startup_set(on);
     if (!on) {
         LSTATUS gone = RegDeleteKeyValueW(HKEY_CURRENT_USER, run_key, L"pippo");
         return gone == ERROR_SUCCESS || gone == ERROR_FILE_NOT_FOUND;

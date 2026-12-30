@@ -99,11 +99,6 @@ void     pippo_host_sound(uint32_t kind, uint32_t ending, uint32_t percent);
 // mode 0 puts the volume back, 1 lowers it to percent of what it is, 2 mutes.
 void     pippo_host_quiet(uint32_t mode, uint32_t percent);
 
-// Whether pippo runs from an MSIX package (the Microsoft Store), and that
-// package's family name as UTF-8; returns bytes written, 0 when not packaged.
-uint32_t pippo_host_packaged(void);
-size_t   pippo_host_package_family(uint8_t *out, size_t cap);
-
 uint32_t pippo_host_login_get(void); // whether pippo opens at login
 uint32_t pippo_host_login_set(uint32_t on); // 1 if saved
 uint32_t pippo_host_at_login(void);  // 1 if Windows opened pippo at login
