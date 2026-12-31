@@ -1,0 +1,47 @@
+namespace pippo
+
+priv const CORRECTION_CUES: str = "change it to|scratched that|scratched at|scratch that|scratch at|change that to|change to|make that|make it|backspace|no wait|i mean|sorry|wait|no"
+
+@derive(Copy)
+pub struct RepairCue {
+    pub end: u64
+    pub strong: bool
+    pub scratch: bool
+}
+
+priv fn repair_phrase_end(words: Vec<SpokenWord>, start: u64, phrase: str) -> Option<u64> {
+    let at = start
+    for part in phrase.split(" ") {
+        if at >= words.len() || words[at].lower != part {
+            return .None
+        }
+        at += 1
+    }
+    .Some(at)
+}
+
+pub fn repair_cue(words: Vec<SpokenWord>, start: u64) -> RepairCue {
+    let cue = RepairCue { end: start, strong: false, scratch: false }
+    let noes: u64 = 0
+    let more = true
+    while more && cue.end < words.len() {
+        more = false
+        for phrase in CORRECTION_CUES.split("|") {
+            if repair_phrase_end(words, cue.end, phrase) is .Some(end) {
+                if phrase == "no" {
+                    noes += 1
+                }
+                cue.scratch = cue.scratch || phrase == "scratch that" || phrase == "scratched that"
+                cue.strong = cue.strong || phrase == "no wait" || phrase.starts_with("scratch")
+                cue.end = end
+                more = true
+                break
+            }
+        }
+    }
+    if cue.end == start + 1 && (words[start].lower == "no" || words[start].lower == "wait") {
+        cue.end = start
+    }
+    cue.strong = cue.strong || noes >= 2
+    cue
+}

@@ -1,0 +1,148 @@
+namespace pippo
+
+priv const UI_CHIP_W: f32 = 48.0
+priv const UI_COMPACT_SAY: u64 = 18
+
+pub fn ui_command_browser(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    v.col("commands", ui.Box { gap: UI_XL }) { mut v =>
+        ui_browser_head(mut v, m.command_query, t)
+        let found = ui_commands_matching(ui_command_groups(), m.command_query)
+        for group in found {
+            ui_command_group(mut v, group, m, t)
+        }
+        if found.is_empty() {
+            ui_text(mut v, "none", "No command matches “${m.command_query.trim()}”.", .Fill, ui_prose(), t.muted)
+        }
+    }
+}
+
+priv fn ui_browser_head(mut v: ui.View<UiMsg>, query: str, t: UiTheme) {
+    v.col("find", ui.Box { gap: UI_S }) { mut v =>
+        ui_text(mut v, "label", "What you can say", .Fill, ui_display(), t.text)
+        ui_search(mut v, "Find a command, like comma or delete", query, t) { move text => .SearchCommands(text) }
+        ui_text(mut v, "literal", "Click one to see an example. Say “literal” first to type the words themselves.", .Fill, ui_small(), t.muted)
+    }
+}
+
+pub fn ui_commands_matching(groups: Vec<UiCheat>, query: str) -> Vec<UiCheat> {
+    let wanted = std.text.ascii_lower_str(query.trim())
+    let found: Vec<UiCheat> = []
+    for group in groups {
+        let rows: Vec<UiSay> = []
+        for row in group.rows {
+            let about = std.text.ascii_lower_str("${group.tab}\n${row.say}\n${row.also}\n${row.does}")
+            if about.contains(wanted) {
+                rows.push(UiSay { say: row.say.clone(), also: row.also.clone(), does: row.does.clone() })
+            }
+        }
+        if !rows.is_empty() {
+            found.push(UiCheat { tab: group.tab.clone(), rule: group.rule.clone(), rows })
+        }
+    }
+    found
+}
+
+priv fn ui_command_group(mut v: ui.View<UiMsg>, group: UiCheat, m: UiModel, t: UiTheme) {
+    v.col(group.tab, ui.Box { gap: UI_S }) { mut v =>
+        ui_group_head(mut v, group, t)
+        ui_command_grid(mut v, group, m, t)
+    }
+}
+
+priv fn ui_group_head(mut v: ui.View<UiMsg>, group: UiCheat, t: UiTheme) {
+    if t.narrow() {
+        v.col("head", ui.Box {}) { mut v =>
+            ui_text(mut v, "name", group.tab, .Fill, ui_strong(), t.text)
+            ui_text(mut v, "rule", group.rule, .Fill, ui_small(), t.muted)
+        }
+    } else {
+        v.row("head", ui.Box { gap: UI_M, align: .Center }) { mut v =>
+            ui_text(mut v, "name", group.tab, .Hug, ui_strong(), t.text)
+            ui_text(mut v, "rule", group.rule, .Fill, ui_small(), t.muted)
+        }
+    }
+}
+
+priv fn ui_columns(rows: Vec<UiSay>, t: UiTheme) -> u64 {
+    for row in rows {
+        if !ui_command_short(row) || row.say.len() > UI_COMPACT_SAY {
+            return if t.narrow() { 1 } else { 2 }
+        }
+    }
+    if t.narrow() { 2 } else { 3 }
+}
+
+priv fn ui_command_grid(mut v: ui.View<UiMsg>, group: UiCheat, m: UiModel, t: UiTheme) {
+    let across = ui_columns(group.rows, t)
+    let card = v.style(ui.Style { bg: .Some(t.raised), radius: UI_R_CARD, border_w: 1.0, border: .Some(t.line) })
+    v.col("card", ui.Box { style: card, gap: UI_XS, pad: ui.Insets.all(UI_S) }) { mut v =>
+        for line in 0..(group.rows.len() + across - 1) / across {
+            ui_command_line(mut v, line, across, group, m, t)
+        }
+    }
+}
+
+priv fn ui_command_line(mut v: ui.View<UiMsg>, line: u64, across: u64, group: UiCheat, m: UiModel, t: UiTheme) {
+    let first = line * across
+    let end = std.num.min<u64>(first + across, group.rows.len())
+    v.row("line-$line", ui.Box { gap: UI_XS }) { mut v =>
+        for side in 0..across {
+            v.col("side-$side", ui.Box {}) { mut v =>
+                if first + side < end {
+                    let row = group.rows[first + side]
+                    ui_command_tile(mut v, row, row.say == m.command_open, t)
+                }
+            }
+        }
+    }
+    for at in first..end {
+        if group.rows[at].say == m.command_open {
+            ui_command_detail(mut v, group.tab, group.rows[at], m, t)
+        }
+    }
+}
+
+priv fn ui_command_tile(mut v: ui.View<UiMsg>, row: UiSay, open: bool, t: UiTheme) {
+    let touch = ui_touch(mut v, "tile", t)
+    let style = v.style(ui.Style { radius: UI_R, bg: .Some(if open { t.field } else { touch.tint(t) }) })
+    v.row("tile", ui.Box { style, gap: UI_M, align: .Center, pad: ui.Insets.all(UI_S) }) { mut v =>
+        ui_command_key(mut v, ui_command_chip(row), t)
+        v.col("copy", ui.Box {}) { mut v =>
+            ui_text(mut v, "say", row.say, .Fill, ui_strong(), t.text)
+            if !ui_command_short(row) {
+                ui_text(mut v, "does", ui_command_summary(row.does), .Fill, ui_small(), t.muted)
+            }
+        }
+    }
+    v.on_click(.OpenCommand(row.say.clone()))
+    v.describe_label("About ${row.say}")
+}
+
+priv fn ui_command_key(mut v: ui.View<UiMsg>, sign: str, t: UiTheme) {
+    let face = v.style(ui.Style { bg: .Some(t.cap), radius: UI_CAPS.radius, border_w: 1.0, border: .Some(t.border), shadow_blur: 1.0, shadow_dy: 1.0, shadow_alpha: 0.15 })
+    v.row("key", ui.Box { style: face, w: .Fixed { pt: UI_CHIP_W }, h: .Fixed { pt: UI_CONTROL }, align: .Center, justify: .Center }) { mut v =>
+        ui_text(mut v, "sign", sign, .Hug, ui_font(14.0, UI_FACE_MEDIUM, 20.0), t.text)
+    }
+}
+
+priv fn ui_command_detail(mut v: ui.View<UiMsg>, tab: str, row: UiSay, m: UiModel, t: UiTheme) {
+    let style = v.style(ui.Style { bg: .Some(t.field), radius: UI_R })
+    v.col("detail", ui.Box { style, gap: UI_S, pad: ui.Insets.all(UI_M) }) { mut v =>
+        if !ui_command_short(row) {
+            ui_text(mut v, "does", row.does, .Fill, ui_prose(), t.text)
+        }
+        let sample = ui_command_sample(tab, row)
+        ui_labelled(mut v, "say", "You say", "“$sample”", t)
+        ui_labelled(mut v, "types", "pippo types", ui_visible_breaks(ui_command_result(m, sample)), t)
+        if !row.also.is_empty() {
+            ui_labelled(mut v, "also", "Or say", row.also, t)
+        }
+    }
+}
+
+priv fn ui_labelled(mut v: ui.View<UiMsg>, key: str, label: str, text: str, t: UiTheme) {
+    v.row(key, ui.Box { gap: UI_M }) { mut v =>
+        v.col("label", ui.Box { w: .Fixed { pt: 80.0 } }) { mut v => ui_text(mut v, "text", label, .Fill, ui_prose(), t.muted) }
+        v.col("value", ui.Box {}) { mut v => ui_text(mut v, "text", text, .Fill, ui_prose(), t.text) }
+    }
+}

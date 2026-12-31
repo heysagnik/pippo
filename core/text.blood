@@ -23,6 +23,13 @@ pub fn TextContinuation.clear(mut c: TextContinuation) {
     c.live = false
 }
 
+pub fn TextContinuation.join_as_is(c: TextContinuation, revision: u64, next: str) -> str {
+    if !c.live || c.revision != revision {
+        return next.clone()
+    }
+    text_spaced(c.previous, next)
+}
+
 /// The text to paste: `next` joined onto the previous paste when `revision`
 /// is unchanged, else `next` as it is.
 pub fn TextContinuation.join(c: TextContinuation, revision: u64, next: str) -> str {
@@ -33,7 +40,15 @@ pub fn TextContinuation.join(c: TextContinuation, revision: u64, next: str) -> s
 }
 
 priv fn text_join(previous: str, next: str) -> str {
-    let cased = text_initial_case(next, text_ends_sentence(previous))
+    text_spaced(previous, text_initial_case(next, previous.ends_with("\n") || text_ends_sentence(previous)))
+}
+
+priv fn text_spaced(previous: str, cased: str) -> str {
+    if !previous.is_empty() && !previous.ends_with("\n") && cased.starts_with("- ") {
+        let out = "\n"
+        out.push(cased)
+        return out
+    }
     let last: std.text.Char = 0
     for ch in previous.chars() {
         last = ch
@@ -46,7 +61,7 @@ priv fn text_join(previous: str, next: str) -> str {
         out.push(cased)
         return out
     }
-    cased
+    cased.clone()
 }
 
 priv fn text_needs_space(last: std.text.Char, first: std.text.Char) -> bool {

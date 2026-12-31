@@ -22,7 +22,7 @@ Voice typing for Windows. Hold a key, speak, let go, and the text is pasted wher
 
 Audio and text stay on your computer. pippo goes online to download models and updates, and to check GitHub for a new version.
 
-**Learn from my corrections is on by default.** For up to 30 seconds after a dictation, it follows your typing in that window. You can turn it off on the Vocabulary page.
+**Learn from my corrections is on by default.** For up to 30 seconds after a dictation, it follows your typing in that window, then reads the corrected text back from the box where Windows allows it. A clear fix (such as github to GitHub) is learned at once, others the second time, and a notification lets you undo it. You can turn it off on the Vocabulary page.
 
 ## Build
 

@@ -1,0 +1,237 @@
+namespace pippo
+
+@derive(Copy, Eq, Show)
+pub enum UiPickState {
+    InUse
+    Loading
+    Fetching
+    Here
+    Absent
+}
+
+pub struct UiPick {
+    pub key: str
+    pub name: str
+    pub detail: str
+    pub state: UiPickState
+    pub bytes: u64
+    pub wait_ms: Option<u64>
+    pub wrong: Option<u64>
+    pub use_it: UiMsg
+    pub fetch: Option<UiMsg>
+    pub delete: Option<UiMsg>
+}
+
+pub fn UiModel.spoken(m: UiModel) -> str {
+    if m.settings.engine != .Builtin {
+        return m.settings.model_language.clone()
+    }
+    if m.settings.auto { "" } else { m.config().speech.language.clone() }
+}
+
+pub fn UiModel.spoken_name(m: UiModel) -> str {
+    let code = m.spoken()
+    if code.is_empty() {
+        return ""
+    }
+    if speech_engine(m.settings.engine) is .Some(engine) && engine.language_name(code) is .Some(name) {
+        return name.clone()
+    }
+    speech_language_name(m.models, code)
+}
+
+priv fn ui_pack_language(model: SpeechModel, wanted: str) -> Option<str> {
+    if model.language_name(wanted) is .Some(_) {
+        return .Some(wanted.clone())
+    }
+    for language in model.languages {
+        if speech_base(language.code) == speech_base(wanted) {
+            return .Some(language.code.clone())
+        }
+    }
+    .None
+}
+
+priv fn ui_pack_name(model: SpeechModel, code: str) -> str {
+    let chosen = (model.language_name(code) ?? "").split(",")[0].clone()
+    let others: Vec<str> = []
+    for name in model.title().split(", ") {
+        if name != chosen {
+            others.push(name.clone())
+        }
+    }
+    if others.is_empty() {
+        return "Built-in"
+    }
+    "Built-in, also ${std.text.join(others, ", ")}"
+}
+
+priv fn ui_auto_offer(m: UiModel) -> UiPick {
+    let used = m.engines().speech == .Builtin && m.settings.auto
+    UiPick {
+        key: "builtin-auto", name: "Built-in", detail: "Picks the model for the language it hears", state: if used { .InUse } else { .Here }, bytes: 0, wait_ms: .Some(facts_wait_builtin()), wrong: .None, use_it: .UseAuto, fetch: .None, delete: .None,
+    }
+}
+
+priv fn ui_pack_state(m: UiModel, at: u64) -> UiPickState {
+    let model = m.models[at]
+    if m.download is .Some(download) && download.model == .Some(at) {
+        return .Fetching
+    }
+    if !model.installed {
+        return .Absent
+    }
+    if m.engines().speech == .Builtin && !m.settings.auto && m.config().speech.model == model.file {
+        return if m.settings.speech.model == model.file { .InUse } else { .Loading }
+    }
+    .Here
+}
+
+priv fn ui_pack_offer(m: UiModel, at: u64, code: str) -> UiPick {
+    let model = m.models[at]
+    let state = ui_pack_state(m, at)
+    let spare = state == .Here && m.settings.speech.model != model.file && m.config().speech.model != model.file
+    UiPick {
+        key: "pack-${model.file}", name: ui_pack_name(model, code), detail: "", state, bytes: model.bytes, wait_ms: .Some(facts_wait_builtin()), wrong: facts_builtin_wrong(model.file, code), use_it: .UseLanguage(Speech { model: model.file.clone(), language: code.clone() }), fetch: .Some(.Download(at)), delete: if spare { .Some(.DeleteModel(at)) } else { .None },
+    }
+}
+
+priv fn ui_suggested_pack(m: UiModel, wanted: str) -> Option<u64> {
+    let first: Option<u64> = .None
+    for at in 0..m.models.len() {
+        let .Some(code) = ui_pack_language(m.models[at], wanted) else { continue }
+        if facts_builtin_wrong(m.models[at].file, code) is .Some(_) {
+            return .Some(at)
+        }
+        if first is .None {
+            first = .Some(at)
+        }
+    }
+    first
+}
+
+priv fn ui_pack_offers(m: UiModel, wanted: str, mut offers: Vec<UiPick>) {
+    if wanted.is_empty() {
+        offers.push(ui_auto_offer(m))
+        return
+    }
+    let found: Vec<u64> = []
+    for at in 0..m.models.len() {
+        if ui_pack_language(m.models[at], wanted) is .Some(_) && (m.models[at].installed || m.download_of("${m.models[at].file}.tzf")) {
+            found.push(at)
+        }
+    }
+    if found.is_empty() && ui_suggested_pack(m, wanted) is .Some(at) {
+        found.push(at)
+    }
+    for at in found {
+        if ui_pack_language(m.models[at], wanted) is .Some(code) {
+            offers.push(ui_pack_offer(m, at, code))
+        }
+    }
+}
+
+priv fn ui_local_state(m: UiModel, model: LocalModel, runtime: Runtime, used: bool) -> UiPickState {
+    if m.download_of(model.file) || (!model.more.is_empty() && m.download_of(model.more[0].name)) {
+        return .Fetching
+    }
+    if !m.ready(model.file) || !m.ready(runtime.folder) {
+        return .Absent
+    }
+    if used { .InUse } else { .Here }
+}
+
+priv fn ui_local_bytes(m: UiModel, model: LocalModel, runtime: Runtime) -> u64 {
+    let engine = if m.ready(runtime.folder) { 0 } else { runtime.archive.bytes }
+    if m.ready(model.file) {
+        return engine
+    }
+    let total = engine
+    for file in model.downloads() {
+        total += file.bytes
+    }
+    total
+}
+
+pub fn ui_engine_offer(m: UiModel, at: u64) -> UiPick {
+    let engine = speech_engines()[at].clone()
+    let state = ui_local_state(m, engine.model, engine.runtime, m.engines().speech == engine.id)
+    UiPick {
+        key: "engine-${engine.model.id}", name: engine.model.name.clone(), detail: "${engine.languages.len()} languages", state, bytes: ui_local_bytes(m, engine.model, engine.runtime), wait_ms: .Some(facts_wait_model(engine.id, engines_gpu(m.settings.device, m.gpu))), wrong: .None, use_it: .UseEngine(at), fetch: .Some(.FetchEngine(at)), delete: if state == .Here { .Some(.DeleteEngine(at)) } else { .None },
+    }
+}
+
+pub fn ui_speech_offers(m: UiModel) -> Vec<UiPick> {
+    let wanted = m.spoken()
+    let offers: Vec<UiPick> = []
+    ui_pack_offers(m, wanted, mut offers)
+    let engines = speech_engines()
+    for at in 0..engines.len() {
+        if wanted.is_empty() || engines[at].speaks(wanted) {
+            offers.push(ui_engine_offer(m, at))
+        }
+    }
+    offers
+}
+priv fn ui_rules_offer(m: UiModel, cleanup: UiCleanup, name: str, detail: str) -> UiPick {
+    UiPick {
+        key: "tidy-$cleanup", name: name.clone(), detail: detail.clone(), state: if m.cleanup() == cleanup { .InUse } else { .Here }, bytes: 0, wait_ms: .None, wrong: .None, use_it: .UseCleanup(cleanup), fetch: .None, delete: .None,
+    }
+}
+
+priv fn ui_polish_offer(m: UiModel, at: u64) -> UiPick {
+    let model = polish_models()[at]
+    let chosen = m.settings.polish && library_find(polish_models(), m.settings.polish_model).id == model.id
+    let state = ui_local_state(m, model, polish_runtime(), chosen)
+    UiPick {
+        key: "polish-${model.id}", name: ui_polish_name(model.id), detail: "Fixes slips too, uses ${facts_memory_polish(model.id)}", state, bytes: ui_local_bytes(m, model, polish_runtime()), wait_ms: .Some(facts_wait_polish(model.id)), wrong: .Some(facts_polish_wrong(model.id)), use_it: .UsePolish(at), fetch: .Some(.FetchPolish(at)), delete: if state == .Here { .Some(.DeletePolish(at)) } else { .None },
+    }
+}
+
+pub fn ui_polish_name(id: str) -> str {
+    if id == "small" { "Smart tidy" } else { "Smart tidy, larger" }
+}
+
+pub fn ui_tidy_offers(m: UiModel) -> Vec<UiPick> {
+    let offers: Vec<UiPick> = [
+        ui_rules_offer(m, .Off, "Off", "Types what was heard"),
+        ui_rules_offer(m, .Quick, "Quick tidy", "Removes um, uh and repeated words"),
+    ]
+    for at in 0..polish_models().len() {
+        offers.push(ui_polish_offer(m, at))
+    }
+    offers
+}
+
+pub fn ui_speech_value(m: UiModel) -> str {
+    if speech_engine(m.engines().speech) is .Some(engine) {
+        return engine.model.name.clone()
+    }
+    if m.speech_next is .Some(_) {
+        "Loading…"
+    } else if m.settings.auto {
+        "Built-in, by language"
+    } else {
+        "Built-in"
+    }
+}
+
+pub fn ui_packs_value(m: UiModel) -> str {
+    if speech_engine(m.settings.engine) is .Some(engine) {
+        return "${engine.languages.len()} languages"
+    }
+    let count: u64 = 0
+    for model in m.models {
+        if model.installed {
+            count += 1
+        }
+    }
+    "$count downloaded"
+}
+pub fn ui_tidy_value(m: UiModel) -> str {
+    match m.cleanup() {
+        .Off => "Off",
+        .Quick => "Quick tidy",
+        .Smart => ui_polish_name(library_find(polish_models(), m.settings.polish_model).id),
+    }
+}

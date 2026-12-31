@@ -1,0 +1,155 @@
+namespace pippo
+
+priv const ORDINALS: str = " first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth hundredth thousandth millionth thirds fourths fifths "
+
+priv struct SpokenNumber {
+    start: u64
+    value: u64
+    article: bool
+    stop: u64
+    fraction: str = ""
+    scale_word: str = ""
+}
+
+priv fn number_digits(number: SpokenNumber) -> str {
+    "${number.value}${number.fraction}${number.scale_word}"
+}
+
+priv fn number_kept(start: u64, end: u64) -> Option<WordEdit> {
+    .Some(WordEdit { word_count: end - start, replacement: "" })
+}
+
+priv fn number_joined(text: str, words: Vec<SpokenWord>, index: u64) -> bool {
+    words_follow(text, words, index, " ") || words_follow(text, words, index, "-")
+}
+
+priv fn number_run_end(text: str, words: Vec<SpokenWord>, start: u64) -> u64 {
+    let end = start + 1
+    while number_joined(text, words, end) {
+        if number_word_is(words[end].lower) {
+            end += 1
+        } else if words[end].lower == "and" && number_word_scale(words[end - 1].lower) != 0 && number_joined(text, words, end + 1) && number_word_is(words[end + 1].lower) {
+            end += 2
+        } else {
+            break
+        }
+    }
+    end
+}
+
+priv fn number_starts(text: str, words: Vec<SpokenWord>, start: u64, article: bool) -> bool {
+    if article {
+        return number_joined(text, words, start + 1) && number_word_scale(words[start + 1].lower) != 0
+    }
+    number_word_is(words[start].lower)
+}
+
+priv fn number_decimal_digits(text: str, words: Vec<SpokenWord>, start: u64) -> str {
+    let at = start
+    let digits = ""
+    while at == start || words_follow(text, words, at, " ") {
+        let word = words_lower_at(words, at)
+        let digit = number_word_value(word).unwrap_or(10)
+        if word == "oh" {
+            digit = 0
+        }
+        if digit > 9 {
+            break
+        }
+        std.text.push_u64(mut digits, digit)
+        at += 1
+    }
+    digits
+}
+
+priv fn number_read_fraction(text: str, words: Vec<SpokenWord>, mut number: SpokenNumber) {
+    while words_follow(text, words, number.stop, " ") && words[number.stop].lower == "point" && words_follow(text, words, number.stop + 1, " ") {
+        let digits = number_decimal_digits(text, words, number.stop + 1)
+        if digits.is_empty() {
+            break
+        }
+        number.fraction.push(".")
+        number.fraction.push(digits)
+        number.stop += 1 + digits.len()
+    }
+}
+
+pub fn number_edit(text: str, words: Vec<SpokenWord>, start: u64) -> Option<WordEdit> {
+    let first = words[start].lower.clone()
+    let article = first == "a" || first == "an"
+    if !number_starts(text, words, start, article) {
+        return .None
+    }
+    let end = number_run_end(text, words, start)
+    let .Some(value) = number_value(words, start, end) else {
+        return number_kept(start, end)
+    }
+    let before = if start > 0 { words[start - 1].lower.clone() } else { "" }
+    if before == "oh" {
+        return number_kept(start, end)
+    }
+    let number = SpokenNumber { start, value, article, stop: end }
+    number_read_fraction(text, words, mut number)
+    let decimal = !number.fraction.is_empty()
+    if decimal && first == "one" && words_list_has(" at make made just has have got ", before) {
+        return number_kept(start, number.stop)
+    }
+    if decimal && article {
+        return number_kept(start, end)
+    }
+    if decimal && words_follow(text, words, number.stop, " ") && number_word_scale(words[number.stop].lower) >= 1000 {
+        number.scale_word = " ${words[number.stop].lower}"
+        number.stop += 1
+    }
+    number_with_unit(text, words, number, end)
+}
+
+priv fn number_with_unit(text: str, words: Vec<SpokenWord>, number: SpokenNumber, end: u64) -> Option<WordEdit> {
+    let start = number.start
+    let stop = number.stop
+    let next = if number_joined(text, words, stop) { words[stop].lower.clone() } else { "" }
+    if next == "oh" || next == "point" || words_list_has(ORDINALS, next) || number_word_is(next) {
+        return number_kept(start, stop)
+    }
+    if next == "percent" {
+        return .Some(WordEdit { word_count: stop + 1 - start, replacement: "${number_digits(number)}%" })
+    }
+    if next == "per" && words_follow(text, words, stop + 1, " ") && words[stop + 1].lower == "cent" {
+        return .Some(WordEdit { word_count: stop + 2 - start, replacement: "${number_digits(number)}%" })
+    }
+    if next == "dollars" || next == "dollar" {
+        return number_as_dollars(words, number, next == "dollar")
+    }
+    if !number.fraction.is_empty() {
+        return .Some(WordEdit { word_count: stop - start, replacement: number_digits(number) })
+    }
+    if number.article || number.value < 10 || (number.value >= 1000000 && number.value % 1000000 == 0) {
+        return number_kept(start, end)
+    }
+    .Some(WordEdit { word_count: end - start, replacement: "${number.value}" })
+}
+
+priv fn number_as_dollars(words: Vec<SpokenWord>, number: SpokenNumber, singular: bool) -> Option<WordEdit> {
+    let after = number.stop + 1
+    if words_lower_at(words, after) == "and" {
+        after += 1
+    }
+    while after < words.len() && number_word_is(words[after].lower) {
+        after += 1
+    }
+    if (singular && number.article) || words_lower_at(words, after) == "cents" {
+        return number_kept(number.start, after)
+    }
+    let amount = if number.fraction.is_empty() { number_rounded(number.value) } else { number_digits(number) }
+    .Some(WordEdit { word_count: number.stop + 1 - number.start, replacement: "$$$amount" })
+}
+
+priv fn number_rounded(value: u64) -> str {
+    if value >= 1000000000 && value % 1000000000 == 0 {
+        return "${value / 1000000000} billion"
+    }
+    if value >= 1000000 && value % 1000000 == 0 {
+        return "${value / 1000000} million"
+    }
+    "$value"
+}

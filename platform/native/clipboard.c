@@ -105,20 +105,39 @@ int32_t pippo_host_clipboard_snapshot(void) {
     return result;
 }
 
+static int bare_newline(const wchar_t *w, int i) { return w[i] == L'\n' && (i == 0 || w[i - 1] != L'\r'); }
+
+// Windows text is CF_UNICODETEXT with CRLF; classic edit controls show nothing for a lone LF.
+static HGLOBAL windows_text(const uint8_t *utf8, int len, int wide) {
+    wchar_t *raw = HeapAlloc(GetProcessHeap(), 0, ((SIZE_T)wide + 1) * sizeof(wchar_t));
+    if (!raw) return NULL;
+    if (wide) MultiByteToWideChar(CP_UTF8, 0, (const char *)utf8, len, raw, wide);
+    SIZE_T size = (SIZE_T)wide + 1;
+    for (int i = 0; i < wide; i++) size += bare_newline(raw, i);
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, size * sizeof(wchar_t));
+    wchar_t *w = g ? GlobalLock(g) : NULL;
+    if (w) {
+        SIZE_T n = 0;
+        for (int i = 0; i < wide; i++) {
+            if (bare_newline(raw, i)) w[n++] = L'\r';
+            w[n++] = raw[i];
+        }
+        w[n] = 0;
+        GlobalUnlock(g);
+    } else if (g) {
+        GlobalFree(g);
+        g = NULL;
+    }
+    HeapFree(GetProcessHeap(), 0, raw);
+    return g;
+}
+
 uint32_t pippo_host_clipboard_set(const uint8_t *utf8, size_t len) {
     if (len > 0x1000000) return 0;
     int wide = len ? MultiByteToWideChar(CP_UTF8, 0, (const char *)utf8, (int)len, NULL, 0) : 0;
     if (len && !wide) return 0;
-    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, ((SIZE_T)wide + 1) * sizeof(wchar_t));
+    HGLOBAL g = windows_text(utf8, (int)len, wide);
     if (!g) return 0;
-    wchar_t *w = GlobalLock(g);
-    if (!w) {
-        GlobalFree(g);
-        return 0;
-    }
-    if (wide) MultiByteToWideChar(CP_UTF8, 0, (const char *)utf8, (int)len, w, wide);
-    w[wide] = 0;
-    GlobalUnlock(g);
 
     AcquireSRWLockExclusive(&lock);
     uint32_t seq = 0;

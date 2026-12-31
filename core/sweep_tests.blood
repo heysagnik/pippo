@@ -1,0 +1,576 @@
+namespace pippo
+
+priv fn sweep_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let word = ""
+    for c in text.chars() {
+        if std.text.is_alphabetic(c) || (c >= '0' && c <= '9') {
+            std.text.push_char(mut word, std.text.lower_char(c))
+        } else if !word.is_empty() && c != '\'' {
+            words.push(std.mem.replace(mut word, ""))
+        }
+    }
+    if !word.is_empty() {
+        words.push(move word)
+    }
+    words
+}
+
+priv fn sweep_is_subsequence(part: Vec<str>, whole: Vec<str>) -> bool {
+    let at: u64 = 0
+    for word in whole {
+        if at < part.len() && part[at] == word {
+            at += 1
+        }
+    }
+    at == part.len()
+}
+
+priv struct Spoken {
+    said: str
+    amend: Amend
+}
+
+priv fn sweep_spoken() -> Vec<Spoken> {
+    let out: Vec<Spoken> = []
+    for phrase in sweep_list("backspace|back space|delete character|delete last character|delete the last character|delete last letter|delete the last letter") {
+        out.push(Spoken { said: phrase.clone(), amend: .Characters { count: 1 } })
+    }
+    for phrase in sweep_list("delete last word|delete the last word|delete previous word|delete the previous word|delete that word|delete word|erase last word|erase the last word|remove last word|remove the last word") {
+        out.push(Spoken { said: phrase.clone(), amend: .Word })
+    }
+    for phrase in sweep_list("delete last sentence|delete the last sentence|delete previous sentence|delete the previous sentence|delete that sentence|delete sentence|erase last sentence|erase the last sentence|remove last sentence|remove the last sentence") {
+        out.push(Spoken { said: phrase.clone(), amend: .Sentence })
+    }
+    for phrase in sweep_list("scratch that|delete that|undo that|erase that|strike that|revert") {
+        out.push(Spoken { said: phrase.clone(), amend: .Last })
+    }
+    for phrase in sweep_list("uppercase that") {
+        out.push(Spoken { said: phrase.clone(), amend: .Recase { upper: true } })
+    }
+    out.push(Spoken { said: "lowercase that", amend: .Recase { upper: false } })
+    out.push(Spoken { said: "put that in quotes", amend: .Wrap { brackets: false } })
+    out.push(Spoken { said: "put that in inverted commas", amend: .Wrap { brackets: false } })
+    out.push(Spoken { said: "put that in brackets", amend: .Wrap { brackets: true } })
+    out.push(Spoken { said: "put that in parentheses", amend: .Wrap { brackets: true } })
+    out
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: a lone editing command in every written form" {
+    let spoken = sweep_spoken()
+    let cases: u64 = 0
+    let joiners = sweep_list(" |-|  ")
+    let heads = sweep_list("| |\"")
+    let tails = sweep_list("|.|!|?|...|,| .|;|\n|।|\"|…")
+    for item in spoken {
+        for style in 0u64..4u64 {
+            for joiner in joiners {
+                let said = sweep_styled(item.said.replace(" ", joiner), style)
+                for head in heads {
+                    for tail in tails {
+                        let heard = "$head$said$tail"
+                        assert commands_apply(heard).amends == [item.amend]
+                        cases += 1
+                    }
+                }
+            }
+        }
+    }
+    if !(cases == 16848) {
+        dbg("$cases")
+    }
+    assert cases == 16848
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: several lone editing commands in one breath" {
+    let spoken = sweep_spoken()
+    let cases: u64 = 0
+    let gaps = sweep_list(" |. |, |! ")
+    for first in spoken {
+        for second in spoken {
+            for gap in gaps {
+                let heard = "${sweep_styled(first.said, 1)}$gap${second.said}."
+                assert commands_apply(heard).amends == [first.amend, second.amend]
+                cases += 1
+            }
+        }
+    }
+    let dice = Dice { state: 7 }
+    for _ in 0u64..12000u64 {
+        let heard = ""
+        let wanted: Vec<Amend> = []
+        for _ in 0u64..dice.pick(5) + 3 {
+            let item = spoken[dice.pick(spoken.len())]
+            heard.push(sweep_styled(item.said, dice.pick(4)))
+            heard.push(dice.one(gaps))
+            wanted.push(item.amend)
+        }
+        assert commands_apply(heard).amends == wanted
+        cases += 1
+    }
+    if !(cases == 18084) {
+        dbg("$cases")
+    }
+    assert cases == 18084
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: backspace counts" {
+    let cases: u64 = 0
+    for phrase in sweep_list("backspace|back space|delete last character") {
+        for style in 0u64..4u64 {
+            for tail in sweep_list("|.|!|?") {
+                for count in 1u64..51u64 {
+                    for unit in sweep_list("times|time") {
+                        let heard = "${sweep_styled(phrase, style)} $count $unit$tail"
+                        assert commands_apply(heard).amends == [.Characters { count }]
+                        cases += 1
+                    }
+                }
+                for word in sweep_list("once:1|twice:2|thrice:3|two times:2|five times:5|twelve times:12") {
+                    let parts: Vec<str> = []
+                    for part in word.split(":") {
+                        parts.push(part.clone())
+                    }
+                    let got = commands_apply("${sweep_styled(phrase, style)}, ${parts[0]}$tail").amends
+                    assert got.len() == 1
+                    assert got[0] is .Characters { count } && "$count" == parts[1]
+                    cases += 1
+                }
+            }
+        }
+        for bad in sweep_list("0 times|51 times|1000 times|99999999999999999999 times|3|two|times|hundred times") {
+            assert commands_apply("$phrase $bad").amends.is_empty()
+            cases += 1
+        }
+    }
+    if !(cases == 5112) {
+        dbg("$cases")
+    }
+    assert cases == 5112
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: editing words inside ordinary speech never touch the last paste" {
+    let spoken = sweep_spoken()
+    let words = sweep_list("key|is|broken|please|the|I|we|can|press|button|now|shortcut|my|file|tomorrow|again|not|word|café|नमस्ते|2|x")
+    let dice = Dice { state: 11 }
+    let cases: u64 = 0
+    for item in spoken {
+        for before in words {
+            for after in words {
+                let said = sweep_styled(item.said, dice.pick(4))
+                for heard in ["$before $said", "$said $after", "$before $said $after"] {
+                    if after == "word" && std.text.lower(said).ends_with("that") {
+                        continue
+                    }
+                    assert commands_apply(heard).amends.is_empty()
+                    cases += 1
+                }
+            }
+        }
+    }
+    for text in sweep_list("backspace key is broken|The backspace key is broken.|Press backspace to go back.|Back space is limited.|backspaces|backspacing|back spaces|delete words|delete the last words|delete last wordpress|undelete last word|backspace @|backspace 😀|scratch thatch|reverted|uppercase thatcher") {
+        assert commands_apply(text) == Commanded { text: text.clone(), amends: [] }
+        cases += 1
+    }
+    if !(cases == 52288) {
+        dbg("$cases")
+    }
+    assert cases == 56182
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: literal before an editing command types it" {
+    let spoken = sweep_spoken()
+    let cases: u64 = 0
+    for item in spoken {
+        for style in 0u64..4u64 {
+            for head in sweep_list("literal|Literal|LITERAL") {
+                for tail in sweep_list("|.|!|?") {
+                    let said = "${sweep_styled(item.said, style)}$tail"
+                    let got = commands_apply("$head $said")
+                    assert got.amends.is_empty()
+                    assert std.text.lower(got.text) == std.text.lower(said)
+                    cases += 1
+                }
+            }
+        }
+    }
+    if !(cases == 1872) {
+        dbg("$cases")
+    }
+    assert cases == 1872
+}
+
+priv fn sweep_middle(entry: CommandPhrase, style: u64) -> str {
+    let next = if style == 0 { "beta" } else { "Beta" }
+    match entry.kind {
+        CommandKind.NewLine => "alpha\n$next",
+        CommandKind.NewParagraph => "alpha\n\n$next",
+        CommandKind.Bullet => "alpha\n- $next",
+        CommandKind.Scratch | CommandKind.DropSentence => "$next",
+        CommandKind.DropWord => "$next",
+        CommandKind.Uppercase => "ALPHA, beta",
+        CommandKind.Lowercase => "alpha, beta",
+        CommandKind.NoSpace => "alphabeta",
+        CommandKind.AllCaps => "alpha, BETA",
+        CommandKind.Punctuation => "alpha${entry.written} $next",
+        CommandKind.Joiner => "alpha${entry.written}beta",
+        CommandKind.SpacedSymbol | CommandKind.Face => "alpha ${entry.written} beta",
+        CommandKind.Prefix => "alpha ${entry.written}beta",
+        CommandKind.Suffix => "alpha${entry.written} beta",
+        CommandKind.Wrap => if entry.written == "()" { "(alpha) beta" } else { "\"alpha\" beta" },
+        _ => "",
+    }
+}
+
+priv fn sweep_names_break(kind: CommandKind) -> bool {
+    kind == CommandKind.NewLine || kind == CommandKind.NewParagraph || kind == CommandKind.Bullet
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: every table phrase set off in the middle, alone, literal and guarded" {
+    let cases: u64 = 0
+    let nouns = sweep_list("alpha|omega|delta|gamma|sigma|kappa|theta|lambda")
+    for entry in command_table() {
+        if entry.pair != CommandPair.Unpaired || entry.phrase == "% sign" {
+            continue
+        }
+        for style in 0u64..4u64 {
+            let said = sweep_styled(entry.phrase, style)
+            for gap in sweep_list(", |,  ") {
+                if entry.kind != CommandKind.DropWord && entry.kind != CommandKind.DropSentence && entry.kind != CommandKind.Scratch {
+                    let heard = "alpha$gap$said${gap}beta"
+                    let got = commands_apply(heard).text
+                    if !(std.text.lower(got) == std.text.lower(sweep_middle(entry, style))) {
+                        dbg("$heard -> $got")
+                    }
+                    assert std.text.lower(got) == std.text.lower(sweep_middle(entry, style))
+                    cases += 1
+                }
+            }
+            for noun in nouns {
+                let heard = "${noun}s are the $said ${noun}s"
+                if !sweep_names_break(entry.kind) && entry.kind != CommandKind.AllCaps && entry.kind != CommandKind.Prefix {
+                    if !(commands_apply(heard).text == heard) {
+                        dbg("guarded $heard -> ${commands_apply(heard).text}")
+                    }
+                    assert commands_apply(heard).text == heard
+                    cases += 1
+                }
+                let literal = commands_apply("$noun literal $said $noun")
+                if !(literal.text == "$noun $said $noun") {
+                    dbg("literal ${literal.text}")
+                }
+                assert literal.text == "$noun $said $noun"
+                cases += 1
+            }
+            if !sweep_names_break(entry.kind) {
+                continue
+            }
+            for tail in sweep_list("|.|,") {
+                let alone = commands_apply("$said$tail").text
+                if !(alone.starts_with("\n") || alone.starts_with("- ")) {
+                    dbg("alone $said$tail -> $alone")
+                }
+                assert alone.starts_with("\n") || alone.starts_with("- ")
+                cases += 1
+            }
+        }
+    }
+    if !(cases == 4644) {
+        dbg("$cases")
+    }
+    assert cases == 4644
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: paired phrases, matched and unmatched" {
+    let cases: u64 = 0
+    let inner = sweep_list("hello|hi there|later today|ok|café au lait|नमस्ते|one two three|x|42")
+    let table = command_table()
+    for open in table {
+        if open.kind != CommandKind.Open {
+            continue
+        }
+        for close in table {
+            if close.kind != CommandKind.Close {
+                continue
+            }
+            for said in inner {
+                for style in 0u64..2u64 {
+                    let first = sweep_styled(open.phrase, style)
+                    let last = sweep_styled(close.phrase, style)
+                    let heard = "she said $first $said $last today"
+                    let got = commands_apply(heard).text
+                    if open.pair != close.pair {
+                        if said == "42" && (open.pair == CommandPair.Bracket || open.pair == CommandPair.Parenthesis) {
+                            continue
+                        }
+                        if !(got == heard) {
+                            dbg("$heard -> $got")
+                        }
+                        assert got == heard
+                    } else if open.pair == CommandPair.Caps {
+                        if !(std.text.lower(got) == "she said $said today") {
+                            dbg("$heard -> $got")
+                        }
+                        assert std.text.lower(got) == "she said $said today"
+                    } else {
+                        if !(got == "she said ${open.written}$said${close.written} today") {
+                            dbg("$heard -> $got")
+                        }
+                        assert got == "she said ${open.written}$said${close.written} today"
+                    }
+                    cases += 1
+                }
+            }
+        }
+        for said in inner {
+            for tail in sweep_list("|.| today") {
+                if open.pair == CommandPair.Bracket || open.pair == CommandPair.Parenthesis {
+                    if said == "42" {
+                        continue
+                    }
+                }
+                let heard = "she ${open.phrase} $said$tail"
+                if !(commands_apply(heard).text == heard) {
+                    dbg("unmatched $heard -> ${commands_apply(heard).text}")
+                }
+                assert commands_apply(heard).text == heard
+                cases += 1
+            }
+        }
+    }
+    if !(cases == 56182) {
+        dbg("$cases")
+    }
+    assert cases == 6006
+}
+
+priv fn sweep_soup(mut d: Dice, tokens: Vec<str>, gaps: Vec<str>, words: u64) -> str {
+    let out = ""
+    for _ in 0u64..words {
+        out.push(sweep_styled(d.one(tokens), d.pick(4)))
+        out.push(d.one(gaps))
+    }
+    out
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: random mixtures only ever remove or restyle words" {
+    let tokens: Vec<str> = []
+    for entry in command_table() {
+        if entry.kind != CommandKind.NoSpace {
+            tokens.push(entry.phrase.clone())
+        }
+    }
+    for word in sweep_list("alpha|beta|the|a|is|literal|backspace|3|3.5|café|नमस्ते|😀|👨‍👩‍👧|é|中文|it's|well-known|$|%|(|)|\"|-|\n") {
+        tokens.push(word.clone())
+    }
+    let gaps = sweep_list(" | | |, |. |? |! |: |; |\n|  |-|... ")
+    let dice = Dice { state: 101 }
+    let cases: u64 = 0
+    for _ in 0u64..120000u64 {
+        let heard = sweep_soup(mut dice, tokens, gaps, dice.pick(7))
+        let got = commands_apply(heard)
+        if got.amends.is_empty() {
+            if !(sweep_is_subsequence(sweep_words(got.text), sweep_words(heard))) {
+                dbg("$heard -> ${got.text}")
+            }
+            assert sweep_is_subsequence(sweep_words(got.text), sweep_words(heard))
+        } else {
+            assert got.text.is_empty()
+        }
+        cases += 1
+    }
+    if !(cases == 120000) {
+        dbg("$cases")
+    }
+    assert cases == 120000
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: text without command words is returned unchanged" {
+    let tokens = sweep_list("alpha|Beta|GAMMA|the|line|new|delete|last|that|that's|space|back|word|sentence|full|mark|sign|open|close|no|all|at|dot|😀|👍🏽|🇮🇳|é|नमस्ते|中文|3.5|--|\"|'|(|)|…")
+    let gaps = sweep_list(" |, |. |\n|  |-| - |? ")
+    let dice = Dice { state: 303 }
+    let cases: u64 = 0
+    for _ in 0u64..60000u64 {
+        let heard = sweep_soup(mut dice, tokens, gaps, dice.pick(6))
+        let chars = proc_chars(heard)
+        if command_find(chars, command_table()).is_empty() && lone_amends(chars, []).is_empty() && lone_literal(chars, []).is_none() {
+            assert commands_apply(heard) == Commanded { text: heard.clone(), amends: [] }
+            cases += 1
+        }
+    }
+    if !(cases > 55000) {
+        dbg("$cases")
+    }
+    assert cases > 55000
+    let _ = dbg(cases)
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: very long dictations" {
+    let cases: u64 = 0
+    for size in [100u64, 1000, 5000] {
+        let text = ""
+        for _ in 0u64..size {
+            text.push("alpha beta, new line, gamma delete last word. ")
+        }
+        let got = commands_apply(text)
+        assert got.amends.is_empty()
+        assert sweep_is_subsequence(sweep_words(got.text), sweep_words(text))
+        cases += 1
+        let lone = ""
+        for _ in 0u64..size {
+            lone.push("backspace. ")
+        }
+        assert commands_apply(lone).amends.len() == size
+        cases += 1
+    }
+    if !(cases == 6) {
+        dbg("$cases")
+    }
+    assert cases == 6
+}
+
+priv struct Atom {
+    text: str
+    word: bool
+}
+
+priv fn sweep_atoms() -> Vec<Atom> {
+    let atoms: Vec<Atom> = []
+    for text in sweep_list("a|b|Z|7|é|न|म|्|ी|̈|中|😀|👍🏽|👨‍👩‍👧‍👦|🇮🇳|1️⃣|❤️|🏳️‍🌈|𝔘|‍|'|(|)|\"|$") {
+        atoms.push(Atom { text: text.clone(), word: true })
+    }
+    for text in sweep_list(" | | | |.|.|,|!|?|।|。|…|\n|\r\n|\t") {
+        atoms.push(Atom { text: text.clone(), word: false })
+    }
+    atoms
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: erasing removes whole units from the end and nothing else" {
+    let atoms = sweep_atoms()
+    let dice = Dice { state: 505 }
+    let cases: u64 = 0
+    for _ in 0u64..60000u64 {
+        let trail = ""
+        let starts: Vec<u64> = []
+        let at: u64 = 0
+        let previous = ""
+        for _ in 0u64..dice.pick(14) + 1 {
+            let atom = atoms[dice.pick(atoms.len())]
+            if (atom.text == "‍" && previous != "a") || (previous == "\r\n" || previous == "\n" || previous.is_empty()) && (atom.text == "‍" || atom.text == "̈") {
+                continue
+            }
+            starts.push(at)
+            at += proc_chars(atom.text).len()
+            trail.push(atom.text)
+            previous = atom.text.clone()
+        }
+        let chars = proc_chars(trail)
+        let count = dice.pick(6) + 1
+        let amend: Amend = match dice.pick(3) { 0 => .Characters { count }, 1 => .Word, _ => .Sentence }
+        let .Some(plan) = amend_plan(chars, .None, amend) else {
+            assert chars.is_empty()
+            continue
+        }
+        let kept = plan.kept.len()
+        assert kept < chars.len()
+        for i in 0u64..kept {
+            assert plan.kept[i] == chars[i]
+        }
+        let removed: u64 = 0
+        for start in starts {
+            if start >= kept {
+                removed += 1
+            }
+        }
+        if !(kept == 0 || starts.contains(kept)) {
+            dbg("cut inside a unit of $trail")
+        }
+        assert kept == 0 || starts.contains(kept)
+        if !(plan.units == removed) {
+            dbg("$trail: ${plan.units} != $removed")
+        }
+        assert plan.units == removed
+        if amend is .Characters { .. } {
+            assert removed == std.num.min(count, starts.len())
+        }
+        if amend == .Word && chars[chars.len() - 1] != '\n' {
+            let words: u64 = 0
+            let inside = false
+            for i in kept..chars.len() {
+                let letter = command_is_word(chars[i])
+                if !(chars[i] != '\n') {
+                    dbg("a word crossed a line in $trail")
+                }
+                assert chars[i] != '\n'
+                if letter && !inside {
+                    words += 1
+                }
+                inside = !std.text.is_whitespace(chars[i]) && !amend_is_wide_mark(chars[i]) && (inside || letter)
+            }
+            if !(words <= 1) {
+                dbg("$trail removed $words words")
+            }
+            assert words <= 1
+        }
+        let left = plan.kept.clone()
+        let steps: u64 = 0
+        while amend_plan(left, .None, amend) is .Some(next) {
+            assert next.kept.len() < left.len()
+            left = next.kept.clone()
+            steps += 1
+            assert steps <= chars.len()
+        }
+        assert left.is_empty()
+        cases += 1
+    }
+    if !(cases > 55000) {
+        dbg("$cases")
+    }
+    assert cases > 55000
+    let _ = dbg(cases)
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: recasing and wrapping the last sentence keeps its words" {
+    let tokens = sweep_list("Hello|world|NASA|café|नमस्ते|😀|3.5|it's")
+    let gaps = sweep_list(" | |. |? |, |\n")
+    let dice = Dice { state: 707 }
+    let cases: u64 = 0
+    for _ in 0u64..20000u64 {
+        let chars = proc_chars(sweep_soup(mut dice, tokens, gaps, dice.pick(5) + 1))
+        let amend: Amend = match dice.pick(4) { 0 => .Recase { upper: true }, 1 => .Recase { upper: false }, 2 => .Wrap { brackets: true }, _ => .Wrap { brackets: false } }
+        if amend_plan(chars, .None, amend) is .Some(plan) {
+            let after = command_text_string(plan.kept)
+            after.push(plan.typed)
+            assert sweep_words(after) == sweep_words(command_text_string(chars))
+        }
+        cases += 1
+    }
+    if !(cases == 20000) {
+        dbg("$cases")
+    }
+    assert cases == 20000
+}

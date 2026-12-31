@@ -1,0 +1,24 @@
+namespace pippo
+
+test "spoken file names get their extension" {
+    assert formats_apply("Open report dot pdf") == "Open report.pdf"
+    assert formats_apply("run main dot py and app dot blood") == "run main.py and app.blood"
+    assert formats_apply("index dot html, package dot json") == "index.html, package.json"
+    assert formats_apply("my_file dot txt") == "my_file.txt"
+    assert formats_apply("my underscore file dot txt") == "my_file.txt"
+    assert formats_apply("Report dot PDF.") == "Report.pdf."
+    assert formats_apply("example dot com slash index dot html") == "example.com/index.html"
+}
+
+test "file names the recognizer split are joined" {
+    assert formats_apply("report. pdf") == "report.pdf"
+    assert formats_apply("Run setup. exe now") == "Run setup.exe now"
+    assert formats_apply("notes .txt") == "notes.txt"
+    assert formats_apply("notes .TXT") == "notes.txt"
+}
+
+test "sentences that mention extensions are left alone" {
+    for text in ["I love the dot com era.", "Send the file. PDF is best.", "Open the. pdf is ready", "Connect the dot c to it.", "We are done. go home", "He left. log it", "Unzip it. zip is small", "report.pdf"] {
+        assert formats_apply(text) == text
+    }
+}

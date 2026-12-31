@@ -1,0 +1,81 @@
+namespace pippo
+
+pub const USAGE_KEPT_DAYS: u64 = 400
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct UsageDay {
+    pub day: u64
+    pub words: u64 = 0
+    pub dictations: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Usage {
+    pub days: Vec<UsageDay> = []
+}
+
+pub fn usage_day(at_ms: u64, offset_minutes: i64) -> u64 {
+    let local = at_ms.to_i64() + offset_minutes * 60000
+    std.num.max<i64>(local, 0).to_u64() / HISTORY_DAY_MS
+}
+
+pub fn usage_weekday(day: u64) -> u64 { (day + 3) % 7 }
+
+pub fn usage_words(text: str) -> u64 {
+    let count: u64 = 0
+    let inside = false
+    for c in text.chars() {
+        let space = std.text.is_whitespace(c)
+        if !space && !inside {
+            count += 1
+        }
+        inside = !space
+    }
+    count
+}
+
+pub fn Usage.add(mut u: Usage, day: u64, words: u64) {
+    if words == 0 {
+        return
+    }
+    for entry in mut u.days {
+        if entry.day == day {
+            entry.words += words
+            entry.dictations += 1
+            return
+        }
+    }
+    u.days.push(UsageDay { day, words, dictations: 1 })
+    u.days.retain { e => e.day + USAGE_KEPT_DAYS > day }
+}
+
+pub fn Usage.on(u: Usage, day: u64) -> u64 {
+    for entry in u.days {
+        if entry.day == day {
+            return entry.words
+        }
+    }
+    0
+}
+
+pub fn Usage.from_history(history: History, offset_minutes: i64) -> Usage {
+    let usage = Usage {}
+    for entry in history.entries {
+        usage.add(usage_day(entry.at_ms, offset_minutes), usage_words(entry.text))
+    }
+    usage
+}
+
+pub fn Usage.load(path: str, history: History, offset_minutes: i64) -> Usage needs { std.sys.Fs } {
+    try {
+        std.json.decode<Usage>(std.sys.Fs.read_text(path)?)?
+    } catch {
+        std.sys.IoError { .. } => Usage.from_history(history, offset_minutes),
+        std.Malformed { .. } => Usage {},
+        std.json.Bad { .. } => Usage {},
+    }
+}
+
+pub fn Usage.save(u: Usage, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    store_write(path, std.json.encode(u))?
+}

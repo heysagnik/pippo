@@ -115,6 +115,9 @@ priv fn main_run(folder: str, settings: Settings) -> u8 needs { NativeHost, Tiny
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs } {
     provide { NativeHost, Tinyasr, Tinylid, ui.WindowHost, std.tasks.PoolTasks } {
+        if NativeHost.worker_serve() != 0 {
+            return 0
+        }
         let .Some(local) = std.sys.Env.var("LOCALAPPDATA") else {
             return main_fail("LOCALAPPDATA is not set.")
         }
@@ -122,7 +125,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs } {
         if Tinyasr.version() != ASR_VERSION {
             return main_fail("tinyasr.lib does not match these bindings. Download pippo again.")
         }
-        let code = main_run(folder, Settings.load("$folder/settings.json"))
+        let settings = Settings.load("$folder/settings.json")
+        settings.listen_at_start = true
+        let code = main_run(folder, settings)
         let failed = provide { std.mem.Arena } {
             NativeHost.update_apply(std.ffi.CStr.from_str(update_staged(folder)) ?? c"") != 0
         }

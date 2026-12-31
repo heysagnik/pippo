@@ -1,0 +1,140 @@
+namespace pippo
+
+@derive(Copy)
+pub struct FoundCommand {
+    pub from: u64
+    pub to: u64
+    pub entry: u64
+    pub kind: CommandKind
+}
+
+priv fn command_phrase_end(chars: Vec<std.text.Char>, from: u64, phrase: str) -> u64 {
+    let at = from
+    for p in phrase.chars() {
+        if at >= chars.len() {
+            return 0
+        }
+        if p == ' ' {
+            at = command_gap_end(chars, at)
+            if at == 0 {
+                return 0
+            }
+        } else {
+            if std.text.lower_char(chars[at]) != p {
+                return 0
+            }
+            at += 1
+        }
+    }
+    if at < chars.len() && command_holds_word(chars[at]) {
+        return 0
+    }
+    at
+}
+
+priv fn command_gap_end(chars: Vec<std.text.Char>, at: u64) -> u64 {
+    if proc_is_space(chars[at]) {
+        return command_space_end(chars, at)
+    }
+    if chars[at] == '-' {
+        return at + 1
+    }
+    0
+}
+
+priv fn command_at(chars: Vec<std.text.Char>, from: u64, table: Vec<CommandPhrase>) -> Option<FoundCommand> {
+    for i in 0u64..table.len() {
+        let to = command_phrase_end(chars, from, table[i].phrase)
+        if to != 0 {
+            return .Some(FoundCommand { from, to, entry: i, kind: table[i].kind })
+        }
+    }
+    .None
+}
+
+@derive(Copy)
+priv struct LiteralCommand {
+    said: FoundCommand
+    resume: u64
+}
+
+priv fn command_literal_at(chars: Vec<std.text.Char>, at: u64, table: Vec<CommandPhrase>) -> Option<LiteralCommand> {
+    let literal = command_phrase_end(chars, at, "literal")
+    if literal == 0 {
+        return .None
+    }
+    let start = command_skip(chars, literal, false)
+    if command_at(chars, start, table) is .Some(command) {
+        return .Some(LiteralCommand { said: FoundCommand { from: at, to: start, entry: command.entry, kind: CommandKind.Literal }, resume: command.to })
+    }
+    .None
+}
+
+pub fn command_find(chars: Vec<std.text.Char>, table: Vec<CommandPhrase>) -> Vec<FoundCommand> {
+    let found: Vec<FoundCommand> = []
+    let at: u64 = 0
+    while at < chars.len() {
+        if at > 0 && command_holds_word(chars[at - 1]) && command_holds_word(chars[at]) {
+            at += 1
+            continue
+        }
+        if command_literal_at(chars, at, table) is .Some(literal) {
+            found.push(literal.said)
+            at = literal.resume
+            continue
+        }
+        if command_at(chars, at, table) is .Some(command) {
+            if command_triggers(chars, command, table[command.entry]) {
+                found.push(command)
+            }
+            at = command.to
+        } else {
+            at += 1
+        }
+    }
+    found
+}
+
+priv fn command_close_pair(found: Vec<FoundCommand>, table: Vec<CommandPhrase>, mut open: Vec<u64>, mut keep: Vec<bool>, close: u64) {
+    let at = open.len()
+    while at > 0 {
+        at -= 1
+        if table[found[open[at]].entry].pair == table[found[close].entry].pair {
+            keep[open[at]] = true
+            keep[close] = true
+            open.truncate(at)
+            break
+        }
+    }
+}
+
+priv fn command_opens_number(chars: Vec<std.text.Char>, command: FoundCommand, pair: CommandPair) -> bool {
+    let next = command_skip(chars, command.to, true)
+    (pair == CommandPair.Bracket || pair == CommandPair.Parenthesis) && next < chars.len() && chars[next] >= '0' && chars[next] <= '9'
+}
+
+pub fn command_paired(chars: Vec<std.text.Char>, found: Vec<FoundCommand>, table: Vec<CommandPhrase>) -> Vec<FoundCommand> {
+    let keep = Vec.filled<bool>(found.len(), false)
+    let open: Vec<u64> = []
+    for i in 0u64..found.len() {
+        if found[i].kind == CommandKind.Open {
+            open.push(i)
+        } else if found[i].kind == CommandKind.Close {
+            command_close_pair(found, table, mut open, mut keep, i)
+        } else {
+            keep[i] = true
+        }
+    }
+    for i in open {
+        if command_opens_number(chars, found[i], table[found[i].entry].pair) {
+            keep[i] = true
+        }
+    }
+    let paired: Vec<FoundCommand> = []
+    for i in 0u64..found.len() {
+        if keep[i] {
+            paired.push(found[i])
+        }
+    }
+    paired
+}

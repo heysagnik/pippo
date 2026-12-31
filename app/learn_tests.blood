@@ -137,6 +137,8 @@ test "a click that cannot be placed ends it" {
         }
         type_claude(mut app, mut d)
         assert d.typed == 0
+        strike(mut app, mut d, 13)
+        run(mut app, mut d, 100)
         assert !d.armed_field
     }
 }
@@ -167,5 +169,59 @@ test "no key is looked at when not armed" {
         assert d.typed == 0
         strike(mut app, mut d, 13)
         assert d.corrected.is_empty()
+    }
+}
+
+test "edits the keys cannot show are read back from the field" {
+    for turn in 0u64..4 {
+        let d = fake_desk()
+        let app = learning(mut d)
+        pasted(mut app, mut d)
+        d.after = .Some(("Hi. Ask Claude now.", "", " Bye"))
+        if turn == 0 {
+            strike(mut app, mut d, 9)
+        } else if turn == 1 {
+            d.other_presses += 1
+            run(mut app, mut d, 20)
+        } else if turn == 2 {
+            key(mut d, 162, true)
+            strike(mut app, mut d, 86)
+            key(mut d, 162, false)
+        }
+        strike(mut app, mut d, 13)
+        run(mut app, mut d, 100)
+        assert corrected(d)
+        assert d.typed == 0
+        assert !d.armed_field
+    }
+}
+
+test "an edit that cannot be followed or read teaches nothing" {
+    let d = fake_desk()
+    let app = learning(mut d)
+    pasted(mut app, mut d)
+    retype(mut app, mut d)
+    key(mut d, 162, true)
+    strike(mut app, mut d, 90)
+    key(mut d, 162, false)
+    strike(mut app, mut d, 13)
+    run(mut app, mut d, 100)
+    assert d.corrected.is_empty()
+    assert !d.armed_field
+}
+
+test "copying or switching windows keeps what was fixed" {
+    for turn in 0u64..2 {
+        let d = fake_desk()
+        let app = learning(mut d)
+        pasted(mut app, mut d)
+        retype(mut app, mut d)
+        let holder: u32 = if turn == 0 { 162 } else { 164 }
+        key(mut d, holder, true)
+        strike(mut app, mut d, if turn == 0 { 67 } else { 9 })
+        key(mut d, holder, false)
+        d.front = 2
+        run(mut app, mut d, 100)
+        assert corrected(d)
     }
 }

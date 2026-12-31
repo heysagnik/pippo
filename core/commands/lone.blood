@@ -1,0 +1,200 @@
+namespace pippo
+
+priv const LONE_CHARACTER: str = "backspace|back space|backspace that|delete character|delete last character|delete the last character|delete last letter|delete the last letter"
+priv const LONE_WORD: str = "delete the previous word|delete that word|delete word|erase last word|erase the last word|remove last word|remove the last word"
+priv const LONE_SENTENCE: str = "delete that sentence|delete sentence|erase last sentence|erase the last sentence|remove last sentence|remove the last sentence"
+priv const LONE_COUNT_MAX: u64 = 50
+
+priv struct LonePhrase {
+    words: Vec<str>
+    amend: Amend
+}
+
+priv fn lone_separates(c: std.text.Char) -> bool {
+    std.text.is_whitespace(c) || command_is_mark(c) || c == '-' || c == '"' || c == '\'' || c == 0x2018 || c == 0x2019 || c == 0x201C || c == 0x201D || c == 0x2026 || c == 0x2013 || c == 0x2014 || c == 0x0964
+}
+
+priv fn lone_words(chars: Vec<std.text.Char>) -> Option<Vec<str>> {
+    let words: Vec<str> = []
+    let word = ""
+    for c in chars {
+        if command_is_word(c) {
+            std.text.push_char(mut word, std.text.lower_char(c))
+        } else if !lone_separates(c) {
+            return .None
+        } else if !word.is_empty() {
+            words.push(std.mem.replace(mut word, ""))
+        }
+    }
+    if !word.is_empty() {
+        words.push(move word)
+    }
+    .Some(move words)
+}
+
+priv fn lone_split(phrase: str) -> Vec<str> {
+    let chars: Vec<std.text.Char> = []
+    for c in phrase.chars() {
+        chars.push(c)
+    }
+    lone_words(chars).unwrap_or([])
+}
+
+priv fn lone_entry_amend(entry: CommandPhrase) -> Option<Amend> {
+    match entry.kind {
+        CommandKind.Scratch => .Some(.Last),
+        CommandKind.DropSentence => .Some(.Sentence),
+        CommandKind.DropWord => .Some(.Word),
+        CommandKind.Uppercase => .Some(.Recase { upper: true }),
+        CommandKind.Lowercase => .Some(.Recase { upper: false }),
+        CommandKind.Wrap => .Some(.Wrap { brackets: entry.written == "()" }),
+        _ => .None,
+    }
+}
+
+priv fn lone_add(mut table: Vec<LonePhrase>, phrase: str, amend: Amend) {
+    let words = lone_split(phrase)
+    if !words.is_empty() {
+        table.push(LonePhrase { words, amend })
+    }
+}
+
+priv fn lone_base() -> Vec<LonePhrase> {
+    let table: Vec<LonePhrase> = []
+    for entry in command_table() {
+        if lone_entry_amend(entry) is .Some(amend) {
+            lone_add(mut table, entry.phrase, amend)
+        }
+    }
+    for phrase in LONE_CHARACTER.split("|") {
+        lone_add(mut table, phrase, .Characters { count: 1 })
+    }
+    for phrase in LONE_WORD.split("|") {
+        lone_add(mut table, phrase, .Word)
+    }
+    for phrase in LONE_SENTENCE.split("|") {
+        lone_add(mut table, phrase, .Sentence)
+    }
+    table
+}
+
+priv fn lone_table(aliases: Vec<CommandAlias>) -> Vec<LonePhrase> {
+    let table = lone_base()
+    for alias in aliases {
+        let action = lone_split(alias.action)
+        for at in 0u64..table.len() {
+            if table[at].words == action {
+                lone_add(mut table, alias.phrase, table[at].amend)
+                break
+            }
+        }
+    }
+    table
+}
+
+priv fn lone_matches(words: Vec<str>, at: u64, phrase: Vec<str>) -> bool {
+    if at + phrase.len() > words.len() {
+        return false
+    }
+    for i in 0u64..phrase.len() {
+        if words[at + i] != phrase[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn lone_longest(words: Vec<str>, at: u64, table: Vec<LonePhrase>) -> Option<u64> {
+    let best: Option<u64> = .None
+    let size: u64 = 0
+    for i in 0u64..table.len() {
+        if table[i].words.len() > size && lone_matches(words, at, table[i].words) {
+            best = .Some(i)
+            size = table[i].words.len()
+        }
+    }
+    best
+}
+
+priv fn lone_number(word: str) -> u64 {
+    if number_word_value(word) is .Some(value) {
+        return value
+    }
+    let value: u64 = 0
+    for c in word.chars() {
+        if c < '0' || c > '9' || value > LONE_COUNT_MAX {
+            return 0
+        }
+        value = value * 10 + (c - '0').to_u64()
+    }
+    value
+}
+
+@derive(Copy)
+priv struct LoneCount {
+    times: u64
+    words: u64
+}
+
+priv fn lone_count(words: Vec<str>, at: u64) -> LoneCount {
+    if at >= words.len() {
+        return LoneCount { times: 1, words: 0 }
+    }
+    let word = words[at].clone()
+    if word == "once" || word == "twice" || word == "thrice" {
+        return LoneCount { times: if word == "once" { 1 } else if word == "twice" { 2 } else { 3 }, words: 1 }
+    }
+    let times = lone_number(word)
+    if times >= 1 && times <= LONE_COUNT_MAX && at + 1 < words.len() && (words[at + 1] == "times" || words[at + 1] == "time") {
+        return LoneCount { times, words: 2 }
+    }
+    LoneCount { times: 1, words: 0 }
+}
+
+priv fn lone_parse(words: Vec<str>, from: u64, table: Vec<LonePhrase>) -> Vec<Amend> {
+    let amends: Vec<Amend> = []
+    let at = from
+    while at < words.len() {
+        let .Some(found) = lone_longest(words, at, table) else { return [] }
+        at += table[found].words.len()
+        if table[found].amend is .Characters { .. } {
+            let count = lone_count(words, at)
+            at += count.words
+            amends.push(.Characters { count: count.times })
+        } else {
+            amends.push(table[found].amend)
+        }
+    }
+    amends
+}
+
+pub fn lone_amends(chars: Vec<std.text.Char>, aliases: Vec<CommandAlias>) -> Vec<Amend> {
+    let .Some(words) = lone_words(chars) else { return [] }
+    if words.is_empty() {
+        return []
+    }
+    lone_parse(words, 0, lone_table(aliases))
+}
+
+pub fn lone_literal(chars: Vec<std.text.Char>, aliases: Vec<CommandAlias>) -> Option<str> {
+    let .Some(words) = lone_words(chars) else { return .None }
+    if words.len() < 2 || words[0] != "literal" || lone_parse(words, 1, lone_table(aliases)).is_empty() {
+        return .None
+    }
+    let at: u64 = 0
+    while !command_is_word(chars[at]) {
+        at += 1
+    }
+    at += "literal".len()
+    while at < chars.len() && !command_is_word(chars[at]) {
+        at += 1
+    }
+    let said: Vec<std.text.Char> = []
+    for i in at..chars.len() {
+        said.push(chars[i])
+    }
+    if !said.is_empty() && std.text.lower_char(chars[0]) != chars[0] {
+        said[0] = std.text.upper_char(said[0])
+    }
+    .Some(command_text_string(said))
+}

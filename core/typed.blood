@@ -132,6 +132,18 @@ pub fn Typed.put(mut t: Typed, c: u64) -> bool {
     true
 }
 
+priv fn typed_chord(t: Typed, vk: u32) -> TypedStep {
+    if vk == 9 || vk == 13 {
+        return .Done
+    }
+    for held in t.chord {
+        if held != 17 && held != 162 && held != 163 {
+            return .Unsure
+        }
+    }
+    if vk == 67 || vk == 83 || vk == 45 { .Kept } else { .Unsure }
+}
+
 pub fn Typed.step(mut t: Typed, event: KeyEvent) -> TypedStep {
     let vk = event.vk
     // Shift, left and right.
@@ -152,7 +164,7 @@ pub fn Typed.step(mut t: Typed, event: KeyEvent) -> TypedStep {
         return .Kept
     }
     if !t.chord.is_empty() {
-        return .Unsure
+        return typed_chord(t, vk)
     }
     if vk == 13 {
         return .Done

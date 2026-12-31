@@ -17,6 +17,7 @@ pub enum ShortcutMode {
 pub enum ShortcutSlot {
     Dictation
     PasteLast
+    UndoLast
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -32,6 +33,7 @@ pub struct Shortcut {
 
 /// Pastes the last dictation once more.
 pub const SHORTCUT_PASTE_LAST: Shortcut = Shortcut { vk: 0x56, ctrl: true, alt: true }
+pub const SHORTCUT_UNDO_LAST: Shortcut = Shortcut { vk: 0x5A, ctrl: true, alt: true }
 
 /// What to print on the keycaps.
 pub fn Shortcut.caps(s: Shortcut) -> Vec<str> {

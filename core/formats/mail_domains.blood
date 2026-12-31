@@ -1,0 +1,82 @@
+namespace pippo
+
+priv const MAIL_HOSTS: str = " gmail outlook hotmail yahoo icloud proton protonmail "
+
+pub struct MailDomain {
+    pub end: u64
+    pub written: str
+    pub known: bool
+    pub ended: bool
+    pub spoken: bool
+}
+
+priv struct MailLabel {
+    next: u64
+    written: str
+}
+
+pub fn mail_host_is(word: str) -> bool {
+    words_list_has(MAIL_HOSTS, word)
+}
+
+priv fn mail_first_label(text: str, words: Vec<SpokenWord>, at: AtMark) -> MailLabel {
+    let host = at.host
+    if at.skip == 0 && word_gap(text, words, host + 1) == " " {
+        let joined = "${words[host].lower}${words[host + 1].lower}"
+        if mail_host_is(joined) {
+            return MailLabel { next: host + 2, written: joined }
+        }
+    }
+    let lower = words[host].lower[at.skip..words[host].lower.len()].clone()
+    if mail_host_is(lower) {
+        return MailLabel { next: host + 1, written: lower }
+    }
+    let end = label_end(text, words, host)
+    MailLabel { next: end, written: text[words[host].from + at.skip..words[end - 1].to].clone() }
+}
+
+priv fn mail_next_label(text: str, words: Vec<SpokenWord>, end: u64, known: bool) -> Option<u64> {
+    let gap = word_gap(text, words, end)
+    if gap == "." {
+        return .Some(end)
+    }
+    if (gap == ". " || gap == " . ") && known && words_list_has(TOP_LEVEL_DOMAINS, words[end].lower) && text.byte(words[end].from) >= 'a' {
+        return .Some(end)
+    }
+    if words_say(text, words, end, "dot") {
+        return .Some(end + 1)
+    }
+    .None
+}
+
+pub fn mail_domain(text: str, words: Vec<SpokenWord>, at: AtMark) -> Option<MailDomain> {
+    if at.host >= words.len() || !word_is_ascii(words[at.host].lower) || words_list_has(NOT_A_LABEL, words[at.host].lower) {
+        return .None
+    }
+    let first = mail_first_label(text, words, at)
+    let known = mail_host_is(first.written)
+    let bare = MailDomain { end: first.next, written: first.written.clone(), known, ended: false, spoken: false }
+    let found = MailDomain { end: first.next, written: first.written.clone(), known, ended: false, spoken: false }
+    let written = first.written.clone()
+    let end = first.next
+    let spoken = false
+    while mail_next_label(text, words, end, known) is .Some(label) {
+        spoken = spoken || label != end
+        let last = words[label].lower.clone()
+        end = label_end(text, words, label)
+        written.push(".")
+        if words_list_has(TOP_LEVEL_DOMAINS, last) {
+            written.push(last)
+            found = MailDomain { end, written: written.clone(), known, ended: true, spoken }
+        } else {
+            written.push(text[words[label].from..words[end - 1].to])
+        }
+    }
+    if found.ended {
+        return .Some(move found)
+    }
+    if end == first.next {
+        return .Some(move bare)
+    }
+    .None
+}

@@ -1,0 +1,273 @@
+namespace pippo
+
+priv struct Said {
+    heard: str
+    written: str
+}
+
+priv fn cmd_run(text: str) -> str {
+    let got = commands_apply(text)
+    assert got.amends.is_empty()
+    got.text
+}
+
+test "new line and new paragraph when set off" {
+    assert cmd_run("Hello, new line, world") == "Hello\nWorld"
+    assert cmd_run("Hello. New line. World.") == "Hello.\nWorld."
+    assert cmd_run("Is it done? New paragraph. yes") == "Is it done?\n\nYes"
+    assert cmd_run("Dear team: newline, thanks") == "Dear team:\nThanks"
+    assert cmd_run("New line.") == "\n"
+    assert cmd_run("new paragraph") == "\n\n"
+    assert cmd_run("Done. NEW   LINE") == "Done.\n"
+    assert cmd_run("One. New line. New line. Two.") == "One.\n\nTwo."
+}
+
+test "an all lowercase text stays lowercase" {
+    assert cmd_run("hello, new line, world") == "hello\nworld"
+    assert cmd_run("five, scratch that, six") == "six"
+}
+
+test "the phrases inside a sentence are text" {
+    for text in ["a new line of products", "Start a new line.", "New line of products.", "We opened, new lines, today", "I will scratch that itch.", "Please scratch that", "Add a newline character", "new, line", "renewline.", "Scratch that's odd"] {
+        assert cmd_run(text) == text
+    }
+}
+
+test "text without commands is unchanged" {
+    for text in ["", "  spaced ,  out \n", "नमस्ते, दुनिया। 😀", "é, ü… ß"] {
+        assert cmd_run(text) == text
+    }
+}
+
+test "non-ASCII around commands" {
+    assert cmd_run("Café 😀, new line, élan") == "Café 😀\nÉlan"
+    assert cmd_run("नमस्ते. Scratch that. 😀") == "😀"
+}
+
+test "scratch that drops the preceding sentence" {
+    assert cmd_run("Meet at five. Scratch that. Meet at six.") == "Meet at six."
+    assert cmd_run("Meet at five, scratch that, meet at six") == "Meet at six"
+    assert cmd_run("Hi. Meet at five, scratch that, meet at six") == "Hi. Meet at six"
+    assert cmd_run("Keep this. Drop this! Scratch that.") == "Keep this."
+    assert cmd_run("Keep this? Pay 3.5 dollars. Scratch that.") == "Keep this?"
+    assert cmd_run("He said \"no.\" Then left. Scratch that.") == "He said \"no.\""
+    assert cmd_run("One. New line. Two, scratch that, three") == "One.\nThree"
+    assert cmd_run("One. Two. Scratch that. Scratch that.") == ""
+}
+
+test "scratch that right after a line break takes back the break" {
+    assert cmd_run("Hello. New line. Scratch that. Bye.") == "Hello. Bye."
+}
+
+test "scratch that alone undoes the last dictation" {
+    for text in ["scratch that", "Scratch that.", " SCRATCH THAT! ", "Scratch that..."] {
+        assert commands_apply(text) == Commanded { text: "", amends: [.Last] }
+    }
+}
+
+test "scratch that with other words never undoes" {
+    assert cmd_run("Meet at five. Scratch that.") == ""
+    assert cmd_run("Scratch that. Meet at six.") == "Meet at six."
+}
+
+test "aliases of new line and scratch that" {
+    assert cmd_run("One. Next line. Two.") == "One.\nTwo."
+    for text in ["delete that", "Undo that.", "erase that", "Strike that!", "revert"] {
+        assert commands_apply(text) == Commanded { text: "", amends: [.Last] }
+    }
+    assert cmd_run("Five. Delete that. Six.") == "Six."
+    for text in ["Can you undo that for me?", "We had to revert the change.", "Please delete that file."] {
+        assert cmd_run(text) == text
+    }
+}
+
+test "bullets" {
+    assert cmd_run("New bullet, milk, new bullet, eggs") == "- Milk\n- Eggs"
+    assert cmd_run("Buy: bullet point. Milk.") == "Buy:\n- Milk."
+    assert cmd_run("The next bullet point is wrong.") == "The next bullet point is wrong."
+}
+
+test "marks at the very end" {
+    assert cmd_run("are you coming question mark") == "are you coming?"
+    assert cmd_run("Are you coming? Question mark.") == "Are you coming?"
+    assert cmd_run("Are you coming question mark?") == "Are you coming?"
+    assert cmd_run("Are you coming. question mark") == "Are you coming?"
+    assert cmd_run("wow exclamation mark") == "wow!"
+    assert cmd_run("Wow exclamation point.") == "Wow!"
+    assert cmd_run("that is all full stop") == "that is all."
+    assert cmd_run("Dear team colon") == "Dear team:"
+    assert cmd_run("wait semicolon") == "wait;"
+    assert cmd_run("Hello comma") == "Hello,"
+}
+
+test "marks mid-sentence" {
+    assert cmd_run("Really, question mark, yes.") == "Really? Yes."
+    assert cmd_run("Done, full stop, next one") == "Done. Next one"
+    assert cmd_run("Hello comma world") == "Hello, world"
+    assert cmd_run("Hello, comma, world") == "Hello, world"
+}
+
+test "marks as words stay words" {
+    for text in ["I don't understand the question mark", "There is a question mark over it.", "a big question mark", "He is in the Victorian period", "a colon cancer study", "The car came to a full stop.", "Check the patient's colon", "Add a comma here", "Use the Oxford comma", "Export comma separated values", "Question mark is what I call him", "We will full stop the line", "the exclamation point"] {
+        assert cmd_run(text) == text
+    }
+}
+
+test "literal types the words" {
+    assert cmd_run("literal question mark") == "question mark"
+    assert cmd_run("Type literal new line here") == "Type new line here"
+    assert cmd_run("Literal comma") == "Comma"
+    assert cmd_run("say literal scratch that") == "say scratch that"
+    assert cmd_run("a literal reading") == "a literal reading"
+}
+
+test "quotes and brackets come in pairs" {
+    assert cmd_run("He said open quote hi there close quote.") == "He said \"hi there\"."
+    assert cmd_run("He said, open quote, I am done. Close quote.") == "He said, \"I am done.\""
+    assert cmd_run("open quotes yes close quotes") == "\"yes\""
+    assert cmd_run("he said quote no way end quote loudly") == "he said \"no way\" loudly"
+    assert cmd_run("call me open bracket later close bracket today") == "call me (later) today"
+    for pair in ["open parenthesis x close parenthesis", "open parentheses x close parentheses", "open paren x close paren", "left parenthesis x right parenthesis"] {
+        assert cmd_run(pair) == "(x)"
+    }
+    for text in ["open quote prices", "Send me a quote by Friday.", "I need a quote before the end quote", "close quote", "open bracket only", "the open bracket and close bracket keys"] {
+        assert cmd_run(text) == text
+    }
+}
+
+test "signs and their spacing" {
+    assert cmd_run("john, at sign, example.com") == "john@example.com"
+    assert cmd_run("my, underscore, file") == "my_file"
+    assert cmd_run("src, forward slash, app") == "src/app"
+    assert cmd_run("C:, backslash, temp") == "C:\\temp"
+    assert cmd_run("well, hyphen, known.") == "well-known."
+    assert cmd_run("wait, dash, what") == "wait - what"
+    assert cmd_run("Fish, ampersand, chips") == "Fish & chips"
+    assert cmd_run("a, asterisk, b, plus sign, c, equals sign, d") == "a * b + c = d"
+    assert cmd_run("Pay, dollar sign, 5") == "Pay $5"
+    assert cmd_run("Issue, number sign, 4") == "Issue #4"
+    assert cmd_run("Use, hashtag sign, pippo") == "Use #pippo"
+    assert cmd_run("Up 50, percent sign.") == "Up 50%."
+    assert cmd_run("It is 30, degree sign, today") == "It is 30° today"
+    assert cmd_run("Well, ellipsis") == "Well..."
+    assert cmd_run("So, dot dot dot") == "So..."
+    assert cmd_run("Hi, smiley face.") == "Hi :)"
+    assert cmd_run("No, frowny face") == "No :("
+    assert cmd_run("Sure, winky face") == "Sure ;)"
+    for text in ["a dash of salt", "Draw a smiley face on it.", "the at sign key", "I put my dollar sign there", "Add a hyphen between them.", "The underscore is missing."] {
+        assert cmd_run(text) == text
+    }
+}
+
+test "editing inside a dictation" {
+    assert cmd_run("I like green apples. Delete last word.") == "I like green."
+    assert cmd_run("one two, delete last word, three") == "one three"
+    assert cmd_run("Keep. Drop this. Delete last sentence.") == "Keep."
+    assert cmd_run("Keep. Drop this. Delete previous sentence.") == "Keep."
+    assert cmd_run("Fine. make it loud. Uppercase that.") == "Fine. MAKE IT LOUD."
+    assert cmd_run("Fine. NASA Rocks. Lowercase that.") == "Fine. nasa rocks."
+    assert commands_apply("delete last word").amends == [.Word]
+    assert commands_apply("Delete last sentence.").amends == [.Sentence]
+    assert commands_apply("Lowercase that.").amends == [.Recase { upper: false }]
+}
+
+test "capitals" {
+    assert cmd_run("This is, all caps, very important") == "This is, VERY important"
+    assert cmd_run("all caps stop") == "STOP"
+    assert cmd_run("read caps on the daily news caps off today") == "read The Daily News today"
+    for text in ["Write it in all caps please", "All caps are banned.", "put your caps on and take them off", "keep the caps on"] {
+        assert cmd_run(text) == text
+    }
+}
+
+test "no space joins words" {
+    assert cmd_run("data, no space, base") == "database"
+    for text in ["No space. Sorry.", "There is no space left", "Full? No space."] {
+        assert cmd_run(text) == text
+    }
+}
+
+test "a mark the recognizer already wrote is not said twice" {
+    assert commands_apply("We need three things: colon eggs and bread.").text == "We need three things: eggs and bread."
+}
+
+test "inverted commas quote like open and close quote" {
+    assert cmd_run("He said open inverted commas hello close inverted commas") == "He said \"hello\""
+    assert cmd_run("Say inverted commas start yes inverted commas end") == "Say \"yes\""
+    assert cmd_run("open inverted comma hi close inverted comma") == "\"hi\""
+    assert cmd_run("inverted comma start hi inverted comma end") == "\"hi\""
+    assert cmd_run("Use open inverted commas here") == "Use open inverted commas here"
+}
+
+test "the recognizer's own writing of a command still works" {
+    for row in [
+        Said { heard: "Hello, New Line World.", written: "Hello\nWorld." },
+        Said { heard: "Hello New Line World.", written: "Hello\nWorld." },
+        Said { heard: "Done New Paragraph Thanks", written: "Done\n\nThanks" },
+        Said { heard: "He said open inverted commas hello close-inverted commas.", written: "He said \"hello\"." },
+        Said { heard: "That is all full-stop.", written: "That is all." },
+        Said { heard: "One. New-line. Two.", written: "One.\nTwo." },
+        Said { heard: "New bullet milk, new bullet eggs.", written: "- Milk\n- Eggs." },
+        Said { heard: "Hashtag sign Pippo.", written: "#Pippo." },
+        Said { heard: "50% sign.", written: "50%." },
+        Said { heard: "Up 2.5% sign, today", written: "Up 2.5% today" },
+    ] {
+        assert cmd_run(row.heard) == row.written
+    }
+}
+
+test "natural and Indian English variants" {
+    for row in [
+        Said { heard: "One. Go to the next line. Two.", written: "One.\nTwo." },
+        Said { heard: "One. Start a new paragraph. Two.", written: "One.\n\nTwo." },
+        Said { heard: "One. Next paragraph. Two.", written: "One.\n\nTwo." },
+        Said { heard: "one two, delete the last word, three", written: "one three" },
+        Said { heard: "Keep. Drop this. Delete the last sentence.", written: "Keep." },
+        Said { heard: "Keep. Drop this. Delete the previous sentence.", written: "Keep." },
+        Said { heard: "Hello. Say this. Put that in quotes.", written: "Hello. \"Say this\"." },
+        Said { heard: "call me, later today, put that in brackets", written: "(call me, later today)" },
+        Said { heard: "- Milk. Put that in brackets.", written: "- (Milk)." },
+        Said { heard: "that is all fullstop", written: "that is all." },
+        Said { heard: "really questionmark", written: "really?" },
+        Said { heard: "wow exclamatory mark", written: "wow!" },
+        Said { heard: "wait semi colon", written: "wait;" },
+        Said { heard: "john, at the rate, example.com", written: "john@example.com" },
+        Said { heard: "my, under score, file", written: "my_file" },
+        Said { heard: "C:, back slash, temp", written: "C:\\temp" },
+    ] {
+        assert cmd_run(row.heard) == row.written
+    }
+}
+
+test "literal speech near the new variants is kept" {
+    for text in [
+        "We launched a new line of products", "I work at New Line Cinema", "She joined New Line Cinema", "Our New Line Launches Today",
+        "Buy it from New Line today", "Start a new line.", "Then go to the next line.", "Please start a new paragraph here",
+        "the slash in prices", "a period of time", "Please underscore the importance", "scratch that surface", "All-caps headlines are loud.",
+        "New bullet trains are fast.", "Add a new-line character", "Put up a 50% sign.", "That is a 50% sign", "the hashtag sign key",
+        "Type a hashtag sign for that", "Do not put that in quotes please", "Sales grew at the rate of five percent",
+        "Please delete the last word of it", "He was in a coma",
+    ] {
+        assert cmd_run(text) == text
+    }
+    assert cmd_run("literal go to the next line") == "go to the next line"
+    assert cmd_run("Say literal put that in quotes") == "Say put that in quotes"
+}
+
+test "editing that follows text with no end mark" {
+    assert cmd_run("make it loud, uppercase that") == "MAKE IT LOUD,"
+    assert cmd_run("make it loud, delete last sentence") == ""
+}
+
+test "a break said first in a sentence works without a pause" {
+    assert commands_apply("New line hello there.").text == "\nHello there."
+    assert commands_apply("New paragraph thanks for coming.").text == "\n\nThanks for coming."
+    assert commands_apply("Bullet point milk.").text == "- Milk."
+    assert commands_apply("Done. Next line see you soon.").text == "Done.\nSee you soon."
+}
+
+test "words that open a sentence like a command stay as said" {
+    for said in ["New line of products arrived.", "Next line is wrong.", "Bullet points are useful.", "New paragraph explains the rule.", "new line hello there"] {
+        assert commands_apply(said.clone()).text == said
+    }
+}

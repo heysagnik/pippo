@@ -1,0 +1,63 @@
+namespace pippo
+
+@derive(Copy, Eq)
+priv struct AppBinding {
+    shortcut: Shortcut
+    mode: ShortcutMode
+    paste_last: Shortcut
+    undo_last: Shortcut
+}
+
+priv fn app_binding(app: App) -> AppBinding {
+    AppBinding { shortcut: app.hotkey.shortcut, mode: app.hotkey.mode, paste_last: app.hotkey.paste_last, undo_last: app.hotkey.undo_last }
+}
+
+priv fn app_hotkey(binding: AppBinding) -> HotkeyState {
+    let hotkey = HotkeyState.new(binding.shortcut, binding.mode, binding.paste_last)
+    hotkey.undo_last = binding.undo_last
+    hotkey
+}
+
+priv fn app_slots() -> Vec<ShortcutSlot> { [.Dictation, .PasteLast, .UndoLast] }
+
+priv fn binding_shortcut(binding: AppBinding, slot: ShortcutSlot) -> Shortcut {
+    match slot {
+        .Dictation => binding.shortcut,
+        .PasteLast => binding.paste_last,
+        .UndoLast => binding.undo_last,
+    }
+}
+
+priv fn binding_with(binding: AppBinding, slot: ShortcutSlot, shortcut: Shortcut) -> AppBinding {
+    match slot {
+        .Dictation => AppBinding { shortcut, ..binding },
+        .PasteLast => AppBinding { paste_last: shortcut, ..binding },
+        .UndoLast => AppBinding { undo_last: shortcut, ..binding },
+    }
+}
+
+priv fn binding_refusal(binding: AppBinding, slot: ShortcutSlot, shortcut: Shortcut) -> str {
+    for other in app_slots() {
+        if other != slot && binding_shortcut(binding, other) == shortcut {
+            return slot_use(other)
+        }
+    }
+    ""
+}
+
+priv fn slot_use(slot: ShortcutSlot) -> str {
+    match slot {
+        .Dictation => "That starts a dictation",
+        .PasteLast => "That pastes the last dictation",
+        .UndoLast => "That takes back the last paste",
+    }
+}
+
+/// Keeps the shortcuts' keys from other apps, while they work.
+priv fn app_bind(io: DeskCall -> DeskReply, app: App) {
+    let active = app_active(app)
+    for slot in app_slots() {
+        let shortcut = if active { binding_shortcut(app_binding(app), slot) } else { Shortcut { vk: 0 } }
+        app_do(io, .Bind { slot, shortcut })
+    }
+}

@@ -12,6 +12,27 @@ pub enum Retention {
     Forever
 }
 
+@derive(Copy, Eq, Show, std.Json)
+pub enum Appearance {
+    System
+    Light
+    Dark
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Engine {
+    Builtin
+    Cohere
+    Parakeet
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Device {
+    Auto
+    Cpu
+    Gpu
+}
+
 /// Where the recording indicator shows.
 @derive(Copy, Eq, Show, std.Json)
 pub enum Place {
@@ -73,6 +94,23 @@ pub struct Settings {
     pub output: Processing = Processing {}
     /// Add to the vocabulary what the user keeps correcting after a paste.
     pub learn: bool = true
+    pub undo_last: Shortcut = SHORTCUT_UNDO_LAST
+    pub paused_apps: Vec<str> = []
+    pub custom_commands: Vec<CommandAlias> = []
+    pub appearance: Appearance = .System
+    pub engine: Engine = .Builtin
+    pub device: Device = .Auto
+    pub model_language: str = ""
+    pub polish: bool = false
+    pub polish_model: str = "small"
+}
+
+pub fn Settings.dark(s: Settings, system_dark: bool) -> bool {
+    match s.appearance {
+        .System => system_dark,
+        .Light => false,
+        .Dark => true,
+    }
 }
 
 pub fn Settings.load(path: str) -> Settings needs { std.sys.Fs } {
@@ -82,6 +120,10 @@ pub fn Settings.load(path: str) -> Settings needs { std.sys.Fs } {
     }
     if !settings.paste_last.refusal().is_empty() || settings.paste_last == settings.shortcut {
         settings.paste_last = SHORTCUT_PASTE_LAST
+    }
+    if !settings.undo_last.refusal().is_empty() || settings.undo_last == settings.shortcut || settings.undo_last == settings.paste_last {
+        let taken = settings.shortcut == SHORTCUT_UNDO_LAST || settings.paste_last == SHORTCUT_UNDO_LAST
+        settings.undo_last = if taken { Shortcut { vk: 0 } } else { SHORTCUT_UNDO_LAST }
     }
     if !settings.speech.known() {
         settings.speech = Speech {}
@@ -93,7 +135,7 @@ pub fn Settings.load(path: str) -> Settings needs { std.sys.Fs } {
 
 priv fn settings_read(path: str) -> Settings needs { std.sys.Fs } {
     try {
-        std.json.decode<Settings>(std.sys.Fs.read_text(path)?)?
+        std.json.decode<Settings>(std.sys.Fs.read_text(path)?.replace("\"engine\":\"Whisper\"", "\"engine\":\"Builtin\""))?
     } catch {
         std.sys.IoError { .. } => Settings {},
         std.Malformed { .. } => Settings {},

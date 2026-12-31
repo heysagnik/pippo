@@ -26,6 +26,7 @@ pub struct HotkeyState {
     pub shortcut: Shortcut
     pub mode: ShortcutMode
     pub paste_last: Shortcut
+    pub undo_last: Shortcut
     /// Every key down.
     priv held: Vec<u32>
     /// When the shortcut was last let go, with nothing pressed since.
@@ -33,7 +34,7 @@ pub struct HotkeyState {
 }
 
 pub fn HotkeyState.new(shortcut: Shortcut, mode: ShortcutMode, paste_last: Shortcut) -> HotkeyState {
-    HotkeyState { phase: .Idle, shortcut, mode, paste_last, held: [], tapped_at: .None }
+    HotkeyState { phase: .Idle, shortcut, mode, paste_last, undo_last: Shortcut { vk: 0 }, held: [], tapped_at: .None }
 }
 
 /// Starts with `held` keys down that must come up before anything counts.
@@ -49,6 +50,16 @@ pub fn HotkeyState.unlock(mut state: HotkeyState) {
 }
 
 pub fn HotkeyState.recording(state: HotkeyState) -> bool { state.phase is .Holding { .. } || state.phase == .Locked }
+
+pub fn HotkeyState.takes(state: HotkeyState, vk: u32) -> bool {
+    let key = key_sided(vk)
+    for shortcut in [state.shortcut, state.paste_last, state.undo_last] {
+        if shortcut.vk == key && shortcut.fits(state.held) {
+            return true
+        }
+    }
+    false
+}
 
 priv fn hotkey_touched(state: HotkeyState) -> bool {
     for vk in state.held {
@@ -98,6 +109,10 @@ priv fn hotkey_down(mut state: HotkeyState, vk: u32, at_ms: u64) -> HotkeyAction
     if state.phase != .Locked && state.paste_last.completed_by(vk) && state.paste_last.fits(state.held) {
         let _ = hotkey_interrupt(mut state)
         return .PasteLast
+    }
+    if state.phase != .Locked && state.undo_last.completed_by(vk) && state.undo_last.fits(state.held) {
+        let _ = hotkey_interrupt(mut state)
+        return .UndoLast
     }
     let completed = state.shortcut.completed_by(vk) && state.shortcut.fits(state.held)
     match state.phase {

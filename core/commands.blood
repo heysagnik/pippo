@@ -1,0 +1,32 @@
+namespace pippo
+
+@derive(Eq, Show)
+pub struct Commanded {
+    pub text: str
+    pub amends: Vec<Amend>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CommandAlias {
+    pub phrase: str
+    pub action: str
+}
+
+pub fn commands_apply(text: str) -> Commanded { commands_apply_with(text, []) }
+
+pub fn commands_apply_with(text: str, aliases: Vec<CommandAlias>) -> Commanded {
+    let chars = proc_chars(text)
+    let amends = lone_amends(chars, aliases)
+    if !amends.is_empty() {
+        return Commanded { text: "", amends }
+    }
+    if lone_literal(chars, aliases) is .Some(said) {
+        return Commanded { text: said.clone(), amends: [] }
+    }
+    let table = command_table_with(aliases)
+    let found = command_paired(chars, command_find(chars, table), table)
+    match command_execute(chars, found, table) {
+        .Some(written) => Commanded { text: written.clone(), amends: [] },
+        .None => Commanded { text: text.clone(), amends: [] },
+    }
+}

@@ -32,7 +32,7 @@ pub fn ui_vocabulary(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
     v.col("learned", ui.Box { gap: UI_S }) { mut v =>
         ui_text(mut v, "label", "Learned from your corrections", .Fill, ui_strong(), t.text)
         if learned.is_empty() {
-            let empty = if searching && learned_count > 0 { "No learned word matches" } else { "Nothing yet. When you fix the same misspelling twice, it shows up here." }
+            let empty = if searching && learned_count > 0 { "No learned word matches" } else { "Nothing yet. Fix a misspelled word after dictating and it shows up here." }
             ui_text(mut v, "empty", empty, .Fill, ui_prose(), t.muted)
         } else {
             ui_word_heads(mut v, t)

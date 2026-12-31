@@ -1,0 +1,172 @@
+namespace pippo
+
+priv const NOT_A_MAILBOX: str = " a an the and or but of to in on at is am are was were be been being it its this that these those there here i me my you your he him his she her we us our they them their who what where when look looks looked looking visit visited go goes going went check checked see seen find found read browse shop work works worked working available online live lives based more out up s re m ll ve not now still also just only all free today website site page account profile job jobs role position intern student engineer developer someone somebody anyone everyone people guys team staff friend register registered sign signed log logged apply join joined order ordered buy bought get got stay meet reach arrive arrived start started stop point pointed aim glance stare "
+
+priv const NOT_A_NAME: str = " hello hi hey dear thanks thank please send write mail email my id is to reply contact ping message dot underscore hyphen dash "
+priv const NAME_CUES: str = " is to id email mail "
+priv const ADDRESS_CUES: str = "| email is| email id is| mail is| mail id is| my id is| address is| reach me at| email me at| mail me at| write to| email to| mail to| send it to| send to|"
+priv const NAME_WORDS: u64 = 3
+
+priv struct LocalPart {
+    end: u64
+    written: str
+    last: str
+    dots: u64
+}
+
+priv fn local_symbol(said: str) -> str {
+    match said {
+        "dot" => ".",
+        "underscore" => "_",
+        "hyphen" | "dash" => "-",
+        _ => "",
+    }
+}
+
+priv fn local_part(text: str, words: Vec<SpokenWord>, start: u64) -> LocalPart {
+    let end = start + 1
+    let written = text[words[start].from..words[start].to].clone()
+    let last = words[start].lower.clone()
+    let dots: u64 = 0
+    while end < words.len() {
+        let gap = word_gap(text, words, end)
+        let symbol = local_symbol(words[end].lower)
+        if gap == "." || gap == "-" {
+            written.push(gap)
+        } else if gap == " " && !symbol.is_empty() && word_gap(text, words, end + 1) == " " && word_is_ascii(words[end + 1].lower) {
+            written.push(symbol)
+            end += 1
+        } else {
+            break
+        }
+        last = words[end].lower.clone()
+        written.push(if words_list_has(TOP_LEVEL_DOMAINS, last) { last.clone() } else { text[words[end].from..words[end].to].clone() })
+        if symbol == "." || gap == "." {
+            dots += 1
+        }
+        end += 1
+    }
+    LocalPart { end, written, last, dots }
+}
+
+priv fn name_is_letter(words: Vec<SpokenWord>, index: u64) -> bool {
+    let word = words_lower_at(words, index)
+    word.len() == 1 && word_is_ascii(word) && !(word >= "0" && word <= "9")
+}
+
+priv fn name_spelled(text: str, words: Vec<SpokenWord>, start: u64) -> Option<LocalPart> {
+    let end = start
+    let written = ""
+    while name_is_letter(words, end) && (end == start || word_gap(text, words, end) == " ") {
+        written.push(words[end].lower)
+        end += 1
+    }
+    if end < start + 3 {
+        return .None
+    }
+    let last = written.clone()
+    .Some(LocalPart { end, written, last, dots: 0 })
+}
+
+priv fn name_joined(text: str, words: Vec<SpokenWord>, start: u64, parts: u64) -> Option<LocalPart> {
+    let name = LocalPart { end: start, written: "", last: "", dots: 0 }
+    for k in 0u64..parts {
+        if name.end >= words.len() || (k > 0 && word_gap(text, words, name.end) != " ") {
+            return .None
+        }
+        let part = local_part(text, words, name.end)
+        if !word_is_ascii(words[name.end].lower) || (parts > 1 && words_list_has(NOT_A_NAME, words[name.end].lower)) || words_list_has(NOT_A_MAILBOX, part.last) {
+            return .None
+        }
+        name.end = part.end
+        name.written.push(if parts > 1 { std.text.lower(part.written) } else { part.written.clone() })
+        name.last = part.last.clone()
+        name.dots += part.dots
+    }
+    .Some(move name)
+}
+
+priv fn name_opens_phrase(text: str, words: Vec<SpokenWord>, start: u64) -> bool {
+    start == 0 || word_gap(text, words, start) != " " || words_list_has(NAME_CUES, words[start - 1].lower)
+}
+
+priv fn name_opens_sentence(text: str, words: Vec<SpokenWord>, start: u64) -> bool {
+    let gap = word_gap(text, words, start)
+    start == 0 || gap.contains(".") || gap.contains("?") || gap.contains("!") || gap.contains("\n")
+}
+
+priv fn name_is_announced(words: Vec<SpokenWord>, start: u64) -> bool {
+    let before = ""
+    let from = if start > 3 { start - 3 } else { 0 }
+    for k in from..start {
+        before.push(" ")
+        before.push(words[k].lower)
+    }
+    for cue in ADDRESS_CUES.split("|") {
+        if !cue.is_empty() && before.ends_with(cue) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn email_fits(text: str, words: Vec<SpokenWord>, start: u64, name: LocalPart, mark: AtMark, domain: MailDomain) -> bool {
+    let mailbox = domain.known && domain.ended
+    let announced = name_is_announced(words, start)
+    match mark.kind {
+        AtKind.Written => domain.ended,
+        AtKind.Plain => domain.ended && !(name.dots > 0 && words_list_has(TOP_LEVEL_DOMAINS, name.last)) && (domain.known || domain.spoken || announced),
+        AtKind.Sign => domain.known || domain.ended,
+        AtKind.Rate => (mailbox || announced || name_opens_sentence(text, words, start)) && (domain.known || domain.ended) || (domain.ended && domain.spoken),
+        AtKind.RateOf => domain.known,
+        AtKind.Misheard => mailbox || (domain.known && announced),
+    }
+}
+
+priv fn email_from(text: str, words: Vec<SpokenWord>, start: u64, name: LocalPart) -> Option<WordEdit> {
+    let .Some(mark) = at_mark(text, words, name.end) else {
+        return .None
+    }
+    let .Some(domain) = mail_domain(text, words, mark) else {
+        return .None
+    }
+    if !email_fits(text, words, start, name, mark, domain) {
+        return .None
+    }
+    .Some(WordEdit { word_count: domain.end - start, replacement: "${name.written}@${domain.written}" })
+}
+
+priv fn email_hostless(text: str, words: Vec<SpokenWord>, start: u64) -> Option<WordEdit> {
+    if !name_opens_sentence(text, words, start) {
+        return .None
+    }
+    let .Some(mark) = at_mark(text, words, start) else {
+        return .None
+    }
+    let .Some(domain) = mail_domain(text, words, mark) else {
+        return .None
+    }
+    if mark.kind == .Plain || mark.kind == .Written || !domain.known || !domain.ended {
+        return .None
+    }
+    .Some(WordEdit { word_count: domain.end - start, replacement: "@${domain.written}" })
+}
+
+pub fn email_edit(text: str, words: Vec<SpokenWord>, start: u64) -> Option<WordEdit> {
+    if !word_is_ascii(words[start].lower) {
+        return .None
+    }
+    if name_spelled(text, words, start) is .Some(spelled) && email_from(text, words, start, spelled) is .Some(edit) {
+        return .Some(WordEdit { word_count: edit.word_count, replacement: edit.replacement.clone() })
+    }
+    let parts = NAME_WORDS
+    while parts > 0 {
+        if (parts == 1 || name_opens_phrase(text, words, start)) && name_joined(text, words, start, parts) is .Some(name) {
+            if email_from(text, words, start, name) is .Some(edit) {
+                return .Some(WordEdit { word_count: edit.word_count, replacement: edit.replacement.clone() })
+            }
+        }
+        parts -= 1
+    }
+    email_hostless(text, words, start)
+}

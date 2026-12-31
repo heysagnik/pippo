@@ -1,0 +1,122 @@
+namespace pippo
+
+pub struct OutputLists {
+    pub vocabulary: Vocabulary
+    pub aliases: Vec<CommandAlias>
+    pub snippets: Vec<Snippet>
+}
+
+pub fn output_apply(processing: Processing, language: str, lists: OutputLists, text: str) -> Heard {
+    output_finish(processing, language, lists, output_draft(processing, language, lists, text))
+}
+
+pub fn output_draft(processing: Processing, language: str, lists: OutputLists, text: str) -> str {
+    let written = processing.suited(language).apply(lists.vocabulary, text).trim().clone()
+    if processing.commands && output_reads_as_english(language, written) && output_may_repair(lists, written) {
+        return repair_apply(written)
+    }
+    written
+}
+
+priv fn output_may_repair(lists: OutputLists, written: str) -> bool {
+    lone_amends(proc_chars(written), lists.aliases).is_empty() && snippets_whole(lists.snippets, written).is_none()
+}
+
+pub fn output_leaves_alone(lists: OutputLists, draft: str) -> bool {
+    commands_apply_with(draft, lists.aliases).text == draft && snippets_expand(lists.snippets, draft).text == draft
+}
+
+priv fn output_triggers(processing: Processing, language: str, lists: OutputLists) -> Vec<Snippet> {
+    let snippets: Vec<Snippet> = []
+    for item in lists.snippets {
+        snippets.push(item.clone())
+    }
+    for item in lists.snippets {
+        let heard = output_draft(processing, language, lists, item.phrase)
+        if processing.numbers && output_reads_as_english(language, heard) {
+            heard = formats_apply(heard)
+        }
+        if heard != item.phrase {
+            snippets.push(Snippet { phrase: heard.clone(), text: item.text.clone() })
+        }
+    }
+    snippets
+}
+
+pub fn output_finish(processing: Processing, language: str, lists: OutputLists, draft: str) -> Heard {
+    let triggers = output_triggers(processing, language, lists)
+    if snippets_whole(triggers, draft) is .Some(said) {
+        return Heard { text: said.clone(), language: language.clone(), verbatim: true }
+    }
+    let written = draft.clone()
+    let english = output_reads_as_english(language, written)
+    if english && processing.commands {
+        let commanded = commands_apply_with(written, lists.aliases)
+        if !commanded.amends.is_empty() {
+            return Heard { text: "", language: language.clone(), amends: commanded.amends.clone() }
+        }
+        written = commanded.text.clone()
+    }
+    if english && processing.numbers {
+        written = formats_apply(written)
+    }
+    let expanded = snippets_expand(triggers, written)
+    Heard { text: expanded.text.clone(), language: language.clone(), verbatim: expanded.verbatim }
+}
+
+priv fn output_reads_as_english(language: str, text: str) -> bool {
+    let base = speech_base(language)
+    base == "en" || ((base == "hi" || base == "mr" || base == "bn") && output_is_romanised(text))
+}
+
+priv fn output_is_romanised(text: str) -> bool {
+    for c in text.chars() {
+        if c >= 0x0900 && c <= 0x0D7F && c != 0x0964 && c != 0x0965 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn output_is_blank(byte: u8) -> bool {
+    byte == ' ' || byte == '\t' || byte == '\r'
+}
+
+pub fn output_trim(text: str) -> str {
+    let from: u64 = 0
+    let to = text.len()
+    let bytes = std.bytes.of_str(text)
+    while from < to && output_is_blank(bytes[from]) {
+        from += 1
+    }
+    while to > from && output_is_blank(bytes[to - 1]) {
+        to -= 1
+    }
+    text[from..to].clone()
+}
+
+priv fn output_separate(mut text: str) {
+    if !text.is_empty() && !text.ends_with(" ") {
+        text.push(" ")
+    }
+}
+
+pub fn output_one_line(text: str) -> str {
+    let joined = ""
+    let broke = false
+    for c in text.chars() {
+        if c == '\n' || c == '\r' {
+            broke = true
+            continue
+        }
+        if broke && c != ' ' {
+            output_separate(mut joined)
+        }
+        broke = false
+        std.text.push_char(mut joined, c)
+    }
+    if broke {
+        output_separate(mut joined)
+    }
+    joined
+}

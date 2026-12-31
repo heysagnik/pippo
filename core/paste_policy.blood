@@ -34,7 +34,7 @@ pub enum PasteDecision {
 }
 
 pub fn paste_decide(text: str, w: PasteWindow) -> PasteDecision {
-    if text.trim().is_empty() {
+    if output_trim(text).is_empty() {
         return .Nothing
     }
     if w.shell {

@@ -1,0 +1,134 @@
+namespace pippo
+
+@derive(Copy, Eq, Show)
+pub enum UiBoxId {
+    Try
+    Snippet(u64)
+}
+
+@derive(Copy, Eq, Show)
+pub enum UiEditOp {
+    Focus { width: f32 }
+    Blur
+    Measure { width: f32 }
+    Place { at: u64, extend: bool, drag: bool }
+    Release
+    Key { key: ui.EditKey }
+}
+
+pub struct UiSnapshot {
+    pub text: str
+    pub caret: u64
+}
+
+pub struct UiEditing {
+    pub at: UiBoxId
+    pub focused: bool
+    pub dragging: bool
+    pub anchor: u64
+    pub caret: u64
+    pub width: f32
+    pub undo: Vec<UiSnapshot>
+    pub redo: Vec<UiSnapshot>
+}
+
+priv const UI_EDIT_HISTORY: u64 = 64
+priv const UI_EDIT_WIDTH: f32 = 240.0
+
+pub fn ui_editing_new(at: UiBoxId) -> UiEditing {
+    UiEditing { at, focused: false, dragging: false, anchor: 0, caret: 0, width: UI_EDIT_WIDTH, undo: [], redo: [] }
+}
+
+pub fn UiEditing.start(e: UiEditing) -> u64 { std.num.min<u64>(e.anchor, e.caret) }
+
+pub fn UiEditing.end(e: UiEditing) -> u64 { std.num.max<u64>(e.anchor, e.caret) }
+
+pub fn UiEditing.selected(e: UiEditing, text: str) -> str {
+    let from = ui_edit_snap(text, e.start())
+    let to = ui_edit_snap(text, e.end())
+    text[from..to].clone()
+}
+
+priv fn ui_edit_snap(text: str, at: u64) -> u64 {
+    ui.edit_snap(std.bytes.of_str(text), 0, text.len(), at)
+}
+
+pub fn UiEditing.select(mut e: UiEditing, anchor: u64, caret: u64) {
+    e.anchor = anchor
+    e.caret = caret
+}
+
+priv fn ui_edit_splice(text: str, from: u64, to: u64, added: str) -> str {
+    let out = text[0..from].clone()
+    out.push(added)
+    out.push(text[to..text.len()])
+    out
+}
+
+priv fn ui_edit_remember(mut stack: Vec<UiSnapshot>, text: str, caret: u64) {
+    if stack.len() >= UI_EDIT_HISTORY {
+        let _ = ui_remove_at(mut stack, 0)
+    }
+    stack.push(UiSnapshot { text: text.clone(), caret })
+}
+
+priv fn UiEditing.replace(mut e: UiEditing, text: str, from: u64, to: u64, added: str) -> str {
+    if from == to && added.is_empty() {
+        return text.clone()
+    }
+    ui_edit_remember(mut e.undo, text, e.caret)
+    e.redo = []
+    e.select(from + added.len(), from + added.len())
+    ui_edit_splice(text, from, to, added)
+}
+
+pub fn UiEditing.insert(mut e: UiEditing, text: str, added: str) -> str {
+    let clean = added.replace("\r\n", "\n").replace("\r", "\n")
+    let from = ui_edit_snap(text, e.start())
+    let to = ui_edit_snap(text, e.end())
+    e.replace(text, from, to, clean)
+}
+
+priv fn UiEditing.erase(mut e: UiEditing, text: str, unit: ui.CaretUnit, right: bool) -> str {
+    if e.anchor != e.caret {
+        return e.insert(text, "")
+    }
+    let caret = ui_edit_snap(text, e.caret)
+    let other = ui.edit_step(std.bytes.of_str(text), 0, text.len(), caret, right, unit)
+    e.replace(text, std.num.min<u64>(caret, other), std.num.max<u64>(caret, other), "")
+}
+
+priv fn UiEditing.step(mut e: UiEditing, text: str, unit: ui.CaretUnit, right: bool, extend: bool) {
+    let caret = ui_edit_snap(text, e.caret)
+    let to = if !extend && e.anchor != e.caret && unit is .Grapheme {
+        if right { e.end() } else { e.start() }
+    } else {
+        ui.edit_step(std.bytes.of_str(text), 0, text.len(), caret, right, unit)
+    }
+    e.select(if extend { e.anchor } else { to }, to)
+}
+
+priv fn UiEditing.travel(mut e: UiEditing, text: str, back: bool) -> str {
+    let taken = (if back { try e.undo.pop() } else { try e.redo.pop() }).ok()
+    let .Some(past) = move taken else { return text.clone() }
+    if back {
+        ui_edit_remember(mut e.redo, text, e.caret)
+    } else {
+        ui_edit_remember(mut e.undo, text, e.caret)
+    }
+    e.select(past.caret, past.caret)
+    past.text.clone()
+}
+
+pub fn UiEditing.press(mut e: UiEditing, text: str, key: ui.EditKey) -> str {
+    match key {
+        .Move { unit, right, extend } => e.step(text, unit, right, extend),
+        .Delete { unit, right } => return e.erase(text, unit, right),
+        .SelectAll => e.select(0, text.len()),
+        .Cut => return e.insert(text, ""),
+        .Undo => return e.travel(text, true),
+        .Redo => return e.travel(text, false),
+        .Copy | .Paste | .Pass => {},
+    }
+    text.clone()
+}

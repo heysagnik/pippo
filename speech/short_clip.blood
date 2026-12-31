@@ -1,0 +1,42 @@
+namespace pippo
+
+const SHORT_CLIP_LEAST_PEAK: f32 = 0.02
+const SHORT_CLIP_QUIET_SHARE: f32 = 0.05
+const SHORT_CLIP_MARGIN: u64 = 800
+const SHORT_CLIP_LEAST_LENGTH: u64 = 24000
+
+pub fn short_clip_peak(audio: Vec<f32>) -> f32 {
+    let peak: f32 = 0.0
+    for sample in audio {
+        peak = std.num.max<f32>(peak, short_clip_loudness(sample))
+    }
+    peak
+}
+
+pub fn short_clip_trimmed(audio: Vec<f32>) -> Option<Vec<f32>> {
+    let peak = short_clip_peak(audio)
+    if peak < SHORT_CLIP_LEAST_PEAK {
+        return .None
+    }
+    let floor = peak * SHORT_CLIP_QUIET_SHARE
+    let first = audio.len()
+    let last: u64 = 0
+    for i in 0u64..audio.len() {
+        if short_clip_loudness(audio[i]) > floor {
+            first = std.num.min(first, i)
+            last = i
+        }
+    }
+    let trimmed: Vec<f32> = []
+    for i in first.saturating_sub(SHORT_CLIP_MARGIN)..std.num.min(audio.len(), last + SHORT_CLIP_MARGIN + 1) {
+        trimmed.push(audio[i])
+    }
+    while trimmed.len() < SHORT_CLIP_LEAST_LENGTH {
+        trimmed.push(0.0)
+    }
+    .Some(trimmed)
+}
+
+priv fn short_clip_loudness(sample: f32) -> f32 {
+    std.num.max<f32>(sample, 0.0 - sample)
+}

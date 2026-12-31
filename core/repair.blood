@@ -1,0 +1,137 @@
+namespace pippo
+
+priv const CONVERSATION_WORDS: str = " to will can could should would let me i we you he she they and literal don't "
+priv const DAY_WORDS: str = " monday tuesday wednesday thursday friday saturday sunday today tomorrow tonight "
+
+@derive(Copy, Eq)
+priv enum ReplaceableKind {
+    Other,
+    Number,
+    Day,
+}
+
+priv fn repair_kind(word: str) -> ReplaceableKind {
+    if words_list_has(DAY_WORDS, word) {
+        return .Day
+    }
+    let small = number_word_value(word).unwrap_or(100) <= 50
+    if small || (!word.is_empty() && word.byte(0) >= '0' && word.byte(0) <= '9') {
+        return .Number
+    }
+    .Other
+}
+
+priv fn repair_is_punctuated(gap: str) -> bool {
+    gap.contains(",") || gap.contains(".") || gap.contains("?") || gap.contains("!") || gap.contains(";")
+}
+
+priv fn repair_sentence_start(text: str, words: Vec<SpokenWord>, end: u64) -> u64 {
+    let at = end - 1
+    while at > 0 {
+        let gap = text[words[at - 1].to..words[at].from].clone()
+        if gap.contains(". ") || gap.contains("? ") || gap.contains("! ") || gap.contains("\n") {
+            break
+        }
+        at -= 1
+    }
+    at
+}
+
+priv fn repair_replace_from(text: str, words: Vec<SpokenWord>, at: u64, rest: str) -> str {
+    let joined = text[0..words[at].from].clone()
+    let first = std.text.Char(text.byte(words[at].from).to_u32())
+    let capital = std.text.lower_char(first) != first
+    for c in rest.chars() {
+        std.text.push_char(mut joined, if capital { std.text.upper_char(c) } else { c })
+        capital = false
+    }
+    joined
+}
+
+priv fn repair_restated_phrase(text: str, words: Vec<SpokenWord>, cue_start: u64, correction: u64) -> Option<str> {
+    if correction + 1 >= words.len() {
+        return .None
+    }
+    let sentence = repair_sentence_start(text, words, cue_start)
+    let at = cue_start - 1
+    while at > sentence {
+        at -= 1
+        if words[at].lower == words[correction].lower && words[at + 1].lower == words[correction + 1].lower {
+            return .Some(repair_replace_from(text, words, at, text[words[correction].from..text.len()]))
+        }
+    }
+    .None
+}
+
+priv fn repair_stands_alone(text: str, words: Vec<SpokenWord>, index: u64) -> bool {
+    index + 1 == words.len() || repair_is_punctuated(text[words[index].to..words[index + 1].from]) || words[index + 1].lower == "am" || words[index + 1].lower == "pm"
+}
+
+priv fn repair_swapped_value(text: str, words: Vec<SpokenWord>, cue_start: u64, correction: u64) -> Option<str> {
+    let kind = repair_kind(words[correction].lower)
+    if kind == .Other || !repair_stands_alone(text, words, correction) {
+        return .None
+    }
+    let at = cue_start
+    while at > 0 {
+        at -= 1
+        if repair_kind(words[at].lower) == kind {
+            let swapped = text[0..words[at].from].clone()
+            swapped.push(text[words[correction].from..words[correction].to])
+            swapped.push(text[words[at].to..words[cue_start - 1].to])
+            let rest = text[words[correction].to..text.len()].clone()
+            swapped.push(rest)
+            return .Some(swapped)
+        }
+    }
+    .None
+}
+
+priv fn repair_scratched_sentence(text: str, words: Vec<SpokenWord>, cue_start: u64, correction: u64) -> str {
+    let sentence = repair_sentence_start(text, words, cue_start)
+    repair_replace_from(text, words, sentence, text[words[correction].from..text.len()])
+}
+
+priv fn repair_at(text: str, words: Vec<SpokenWord>, cue_start: u64) -> Option<str> {
+    let cue = repair_cue(words, cue_start)
+    let correction = cue.end
+    if correction == cue_start || correction >= words.len() || words_list_has(CONVERSATION_WORDS, words[cue_start - 1].lower) {
+        return .None
+    }
+    if repair_restated_phrase(text, words, cue_start, correction) is .Some(restated) {
+        return .Some(restated.clone())
+    }
+    let set_off = repair_is_punctuated(text[words[cue_start - 1].to..words[cue_start].from])
+    if set_off || cue.strong {
+        if repair_swapped_value(text, words, cue_start, correction) is .Some(swapped) {
+            return .Some(swapped.clone())
+        }
+    }
+    if cue.scratch && !set_off && !repair_is_punctuated(text[words[correction - 1].to..words[correction].from]) {
+        return .Some(repair_scratched_sentence(text, words, cue_start, correction))
+    }
+    .None
+}
+
+priv fn repair_first(text: str) -> Option<str> {
+    let words = words_split(text, WordRule { joins_apostrophes: true })
+    let index: u64 = 1
+    while index < words.len() {
+        if repair_at(text, words, index) is .Some(fixed) {
+            return .Some(fixed.clone())
+        }
+        index += 1
+    }
+    .None
+}
+
+pub fn repair_apply(text: str) -> str {
+    let repaired = text.clone()
+    for _ in 0u64..4u64 {
+        let .Some(fixed) = repair_first(repaired) else {
+            break
+        }
+        repaired = fixed.clone()
+    }
+    repaired
+}

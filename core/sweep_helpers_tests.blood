@@ -1,0 +1,33 @@
+namespace pippo
+
+struct Dice {
+    state: u64
+}
+
+fn Dice.pick(mut d: Dice, bound: u64) -> u64 {
+    d.state = (d.state * 48271 + 11) % 2147483647
+    d.state / 7 % bound
+}
+
+fn Dice.one(mut d: Dice, from: Vec<str>) -> str { from[d.pick(from.len())].clone() }
+
+fn sweep_list(joined: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in joined.split("|") {
+        out.push(part.clone())
+    }
+    out
+}
+
+fn sweep_styled(phrase: str, style: u64) -> str {
+    let out = ""
+    let at_start = true
+    let first = true
+    for c in phrase.chars() {
+        let upper = style == 3 || (style == 1 && first) || (style == 2 && at_start)
+        std.text.push_char(mut out, if upper { std.text.upper_char(c) } else { c })
+        at_start = c == ' ' || c == '-'
+        first = false
+    }
+    out
+}

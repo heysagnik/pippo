@@ -1,0 +1,45 @@
+namespace pippo
+
+pub fn UiModel.add_snippet(mut m: UiModel) { m.snippets.items.push(Snippet { phrase: "", text: "" }) }
+
+pub fn UiModel.add_example(mut m: UiModel, at: u64) -> UiEffect needs { std.sys.Fs } {
+    let examples = ui_snippet_examples()
+    if at >= examples.len() {
+        return .None
+    }
+    m.snippets.items.push(examples[at].clone())
+    ui_commit_snippets(mut m)
+}
+
+pub fn UiModel.set_snippet_phrase(mut m: UiModel, at: u64, phrase: str) -> UiEffect needs { std.sys.Fs } {
+    if at >= m.snippets.items.len() {
+        return .None
+    }
+    m.snippets.items[at].phrase = phrase.clone()
+    ui_commit_snippets(mut m)
+}
+
+pub fn UiModel.set_snippet_text(mut m: UiModel, at: u64, text: str) -> UiEffect needs { std.sys.Fs } {
+    if at >= m.snippets.items.len() {
+        return .None
+    }
+    m.snippets.items[at].text = text.clone()
+    ui_commit_snippets(mut m)
+}
+
+pub fn UiModel.remove_snippet(mut m: UiModel, at: u64) -> UiEffect needs { std.sys.Fs } {
+    if !ui_remove_at(mut m.snippets.items, at) {
+        return .None
+    }
+    ui_commit_snippets(mut m)
+}
+
+priv fn ui_commit_snippets(mut m: UiModel) -> UiEffect needs { std.sys.Fs } {
+    try {
+        m.snippets.save("${m.folder}/snippets.json")?
+        m.error = ""
+    } catch {
+        std.sys.IoError { .. } => { m.error = "Could not save snippets.json." },
+    }
+    .Configure
+}

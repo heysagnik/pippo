@@ -1,0 +1,33 @@
+namespace pippo
+
+test "a phrase said again after a correction" {
+    assert repair_apply("Meet at five scratched at meet at six.") == "Meet at six."
+    assert repair_apply("Meet at six scratch that meet at five.") == "Meet at five."
+    assert repair_apply("Meet at five, backspace, meet at six.") == "Meet at six."
+    assert repair_apply("We can meet at 6, no no, meet at 5.") == "We can meet at 5."
+}
+
+test "a new number or day replaces the old one" {
+    assert repair_apply("Meet at 6. No, no, no, no. Change to 5.") == "Meet at 5."
+    assert repair_apply("See you Monday, sorry, Tuesday.") == "See you Tuesday."
+    assert repair_apply("Send 20 boxes, I mean 30, by noon.") == "Send 30 boxes, by noon."
+}
+
+test "scratch that without a pause" {
+    assert repair_apply("Buy the red one scratch that get the blue one.") == "Get the blue one."
+}
+
+test "ordinary speech is left alone" {
+    for said in [
+        "The cat scratched at the door.",
+        "Let me scratch that itch.",
+        "No, I do not agree.",
+        "Is it five? No, six people are coming.",
+        "I mean it when I say thank you.",
+        "The price will change to 5 next week.",
+        "Scratch that.",
+        "I am sorry, I was late.",
+    ] {
+        assert repair_apply(said) == said
+    }
+}

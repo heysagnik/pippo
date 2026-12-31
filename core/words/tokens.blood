@@ -1,0 +1,63 @@
+namespace pippo
+
+@derive(Copy)
+pub struct WordRule {
+    pub joins_apostrophes: bool = false
+    pub splits_on_punctuation: bool = false
+}
+
+pub struct SpokenWord {
+    pub from: u64
+    pub to: u64
+    pub lower: str
+}
+
+pub fn words_split(text: str, rule: WordRule) -> Vec<SpokenWord> {
+    let words: Vec<SpokenWord> = []
+    let start: u64 = 0
+    let inside = false
+    let at: u64 = 0
+    while at <= text.len() {
+        let in_word = false
+        let step: u64 = 1
+        if at < text.len() {
+            if rule.splits_on_punctuation && words_punctuation_at(text, at) {
+                step = 3
+            } else {
+                in_word = words_holds_byte(text.byte(at), rule)
+            }
+        }
+        if in_word && !inside {
+            start = at
+            inside = true
+        } else if !in_word && inside {
+            words.push(SpokenWord { from: start, to: at, lower: std.text.lower(text[start..at]) })
+            inside = false
+        }
+        at += step
+    }
+    words
+}
+
+priv fn words_punctuation_at(text: str, at: u64) -> bool {
+    text.byte(at) == 0xE2 && at + 2 < text.len() && text.byte(at + 1) == 0x80
+}
+
+priv fn words_holds_byte(byte: u8, rule: WordRule) -> bool {
+    byte >= 0x80 || (rule.joins_apostrophes && byte == '\'') || (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
+}
+
+pub fn words_list_has(list: str, word: str) -> bool {
+    !word.is_empty() && list.contains(" $word ")
+}
+
+pub fn words_follow(text: str, words: Vec<SpokenWord>, index: u64, gap: str) -> bool {
+    index > 0 && index < words.len() && text[words[index - 1].to..words[index].from] == gap
+}
+
+pub fn words_lower_at(words: Vec<SpokenWord>, index: u64) -> str {
+    if index < words.len() {
+        return words[index].lower.clone()
+    }
+    ""
+}

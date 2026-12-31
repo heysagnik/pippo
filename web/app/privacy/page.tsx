@@ -23,8 +23,8 @@ const sections: { title: string; text?: string; items?: string[] }[] = [
     title: 'Keyboard and mouse',
     items: [
       'To notice your shortcuts, pippo uses a Windows keyboard and mouse hook while it runs, so every key press and click passes through it. Keys are compared with your shortcuts and used to tell whether you typed between two dictations. They are not saved as a log and not sent anywhere.',
-      'Learn from my corrections is on by default. For up to 30 seconds after pippo pastes a dictation, it follows what you type in that window to see how you correct the text. After a click, it may ask Windows accessibility features for the text around the cursor in that control. It does not follow or read password fields that Windows identifies as such.',
-      'From this it keeps only small spelling fixes: the word or short phrase as pippo heard it and as you wrote it. A fix seen once is kept as a number (a hash); seen twice, it is added to your vocabulary. You can turn this off, and remove or forget learned words, on the Vocabulary page.',
+      'Learn from my corrections is on by default. For up to 30 seconds after pippo pastes a dictation, it follows what you type in that window to see how you correct the text. After a click, and when it stops following, it may ask Windows accessibility features for the text around the cursor in that control. It does not follow or read password fields that Windows identifies as such.',
+      'From this it keeps only small spelling fixes: the word or short phrase as pippo heard it and as you wrote it. A clear spelling fix is added to your vocabulary the first time; any other is kept as a number (a hash) and added the second time. You can turn this off, and remove or forget learned words, on the Vocabulary page.',
     ],
   },
   {
@@ -48,7 +48,7 @@ const sections: { title: string; text?: string; items?: string[] }[] = [
   {
     title: 'When pippo goes online',
     items: [
-      'Speech models are downloaded from Hugging Face (huggingface.co) when you set up pippo or choose to download a language.',
+      'Speech models are downloaded from Hugging Face (huggingface.co) when you set up pippo or choose to download a language. The optional Cohere and Parakeet models come from Hugging Face, and the programs that run them from GitHub.',
       'pippo asks GitHub for a newer version after it starts and about once a day, and downloads an update from GitHub when you ask it to.',
       'As with any download, Hugging Face and GitHub receive your IP address and ordinary request details, under their own privacy policies. No audio, text or identifier from pippo is included.',
     ],

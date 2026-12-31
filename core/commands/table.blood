@@ -1,0 +1,148 @@
+namespace pippo
+
+@derive(Copy, Eq)
+pub enum CommandKind {
+    NewLine,
+    NewParagraph,
+    Bullet,
+    Scratch,
+    DropSentence,
+    DropWord,
+    Uppercase,
+    Lowercase,
+    NoSpace,
+    AllCaps,
+    Punctuation,
+    Joiner,
+    SpacedSymbol,
+    Prefix,
+    Suffix,
+    Face,
+    Open,
+    Close,
+    Wrap,
+    Literal,
+}
+
+@derive(Copy, Eq)
+pub enum CommandPair {
+    Unpaired,
+    Quotes,
+    Quote,
+    Bracket,
+    Parenthesis,
+    Caps,
+}
+
+pub struct CommandPhrase {
+    pub phrase: str
+    pub kind: CommandKind
+    pub written: str
+    pub pair: CommandPair
+}
+
+priv fn command_add_paired(mut table: Vec<CommandPhrase>, phrases: [str], kind: CommandKind, written: str, pair: CommandPair) {
+    for phrase in phrases {
+        table.push(CommandPhrase { phrase: phrase.clone(), kind, written: written.clone(), pair })
+    }
+}
+
+priv fn command_add(mut table: Vec<CommandPhrase>, phrases: [str], kind: CommandKind, written: str) {
+    command_add_paired(mut table, phrases, kind, written, .Unpaired)
+}
+
+priv fn command_add_layout(mut table: Vec<CommandPhrase>) {
+    command_add(mut table, ["new line", "newline", "next line", "go to the next line", "go to next line", "go to new line", "start new line"], .NewLine, "")
+    command_add(mut table, ["new paragraph", "new para", "next paragraph", "start a new paragraph", "start new paragraph", "go to the next paragraph"], .NewParagraph, "")
+    command_add(mut table, ["new bullet", "bullet point"], .Bullet, "- ")
+}
+
+priv fn command_add_editing(mut table: Vec<CommandPhrase>) {
+    command_add(mut table, ["scratch that", "delete that", "undo that", "erase that", "strike that", "revert"], .Scratch, "")
+    command_add(mut table, ["delete last sentence", "delete previous sentence", "delete the last sentence", "delete the previous sentence"], .DropSentence, "")
+    command_add(mut table, ["delete last word", "delete the last word", "delete previous word", "delete the previous word"], .DropWord, "")
+    command_add(mut table, ["uppercase that"], .Uppercase, "")
+    command_add(mut table, ["lowercase that"], .Lowercase, "")
+    command_add(mut table, ["no space"], .NoSpace, "")
+    command_add(mut table, ["all caps"], .AllCaps, "")
+    command_add(mut table, ["put that in quotes", "put that in inverted commas"], .Wrap, "\"\"")
+    command_add(mut table, ["put that in brackets", "put that in parentheses"], .Wrap, "()")
+}
+
+priv fn command_add_punctuation(mut table: Vec<CommandPhrase>) {
+    command_add(mut table, ["comma"], .Punctuation, ",")
+    command_add(mut table, ["full stop", "fullstop"], .Punctuation, ".")
+    command_add(mut table, ["question mark", "questionmark"], .Punctuation, "?")
+    command_add(mut table, ["exclamation mark", "exclamation point", "exclamation sign", "exclamatory mark"], .Punctuation, "!")
+    command_add(mut table, ["colon"], .Punctuation, ":")
+    command_add(mut table, ["semicolon", "semi colon"], .Punctuation, ";")
+}
+
+priv fn command_add_symbols(mut table: Vec<CommandPhrase>) {
+    command_add(mut table, ["at sign", "at the rate"], .Joiner, "@")
+    command_add(mut table, ["underscore", "under score"], .Joiner, "_")
+    command_add(mut table, ["forward slash"], .Joiner, "/")
+    command_add(mut table, ["backslash", "back slash"], .Joiner, "\\")
+    command_add(mut table, ["hyphen"], .Joiner, "-")
+    command_add(mut table, ["dash"], .SpacedSymbol, "-")
+    command_add(mut table, ["ampersand"], .SpacedSymbol, "&")
+    command_add(mut table, ["asterisk"], .SpacedSymbol, "*")
+    command_add(mut table, ["equals sign"], .SpacedSymbol, "=")
+    command_add(mut table, ["plus sign"], .SpacedSymbol, "+")
+    command_add(mut table, ["dollar sign"], .Prefix, "$")
+    command_add(mut table, ["hashtag sign", "number sign"], .Prefix, "#")
+    command_add(mut table, ["percent sign", "% sign"], .Suffix, "%")
+    command_add(mut table, ["degree sign"], .Suffix, "°")
+    command_add(mut table, ["ellipsis", "dot dot dot"], .Suffix, "...")
+    command_add(mut table, ["smiley face"], .Face, ":)")
+    command_add(mut table, ["frowny face"], .Face, ":(")
+    command_add(mut table, ["winky face"], .Face, ";)")
+}
+
+priv fn command_add_pairs(mut table: Vec<CommandPhrase>) {
+    command_add_paired(mut table, ["open quote", "open quotes"], .Open, "\"", .Quotes)
+    command_add_paired(mut table, ["close quote", "close quotes"], .Close, "\"", .Quotes)
+    command_add_paired(mut table, ["open inverted commas", "open inverted comma", "inverted commas start", "inverted comma start"], .Open, "\"", .Quotes)
+    command_add_paired(mut table, ["close inverted commas", "close inverted comma", "inverted commas end", "inverted comma end"], .Close, "\"", .Quotes)
+    command_add_paired(mut table, ["quote"], .Open, "\"", .Quote)
+    command_add_paired(mut table, ["end quote"], .Close, "\"", .Quote)
+    command_add_paired(mut table, ["open bracket"], .Open, "(", .Bracket)
+    command_add_paired(mut table, ["close bracket"], .Close, ")", .Bracket)
+    command_add_paired(mut table, ["bracket start", "start bracket", "bracket open", "braiket start"], .Open, "(", .Bracket)
+    command_add_paired(mut table, ["bracket end", "end bracket", "bracket close", "bracket band", "braiket end", "braiket close"], .Close, ")", .Bracket)
+    command_add_paired(mut table, ["open parenthesis", "open parentheses", "open paren", "left parenthesis"], .Open, "(", .Parenthesis)
+    command_add_paired(mut table, ["close parenthesis", "close parentheses", "close paren", "right parenthesis"], .Close, ")", .Parenthesis)
+    command_add_paired(mut table, ["caps on"], .Open, "", .Caps)
+    command_add_paired(mut table, ["caps off"], .Close, "", .Caps)
+}
+
+priv fn command_table() -> Vec<CommandPhrase> {
+    let table: Vec<CommandPhrase> = []
+    command_add_layout(mut table)
+    command_add_editing(mut table)
+    command_add_punctuation(mut table)
+    command_add_symbols(mut table)
+    command_add_pairs(mut table)
+    table
+}
+
+pub fn command_table_with(aliases: Vec<CommandAlias>) -> Vec<CommandPhrase> {
+    let built = command_table()
+    let table: Vec<CommandPhrase> = []
+    for alias in aliases {
+        let phrase = std.text.lower(alias.phrase.trim())
+        if phrase.is_empty() {
+            continue
+        }
+        for entry in built {
+            if entry.phrase == alias.action {
+                table.push(CommandPhrase { phrase: phrase.clone(), kind: entry.kind, written: entry.written.clone(), pair: entry.pair })
+                break
+            }
+        }
+    }
+    for entry in move built {
+        table.push(entry)
+    }
+    table
+}

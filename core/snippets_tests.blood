@@ -1,0 +1,107 @@
+namespace pippo
+
+priv fn snippets_sample() -> Vec<Snippet> {
+    [
+        Snippet { phrase: "my email", text: "me@example.com" },
+        Snippet { phrase: "my email signature", text: "Best,\nSam." },
+        Snippet { phrase: "  Sign   Off ", text: "cheers!" },
+    ]
+}
+
+priv fn snippets_check(said: str, text: str, verbatim: bool) {
+    let got = snippets_expand(snippets_sample(), said)
+    assert got.text == text
+    assert got.verbatim == verbatim
+}
+
+test "a phrase on its own gives the snippet exactly" {
+    snippets_check("my email", "me@example.com", true)
+    snippets_check("  My   Email. ", "me@example.com", true)
+    snippets_check("\"My email?\"", "me@example.com", true)
+    snippets_check("My email signature...", "Best,\nSam.", true)
+    snippets_check("sign off", "cheers!", true)
+}
+
+test "insert replaces inside a dictation" {
+    snippets_check("Write to insert my email today.", "Write to me@example.com today.", false)
+    snippets_check("Insert my email, please", "me@example.com, please", true)
+    snippets_check("Thanks. INSERT  My Email.", "Thanks. me@example.com.", false)
+    snippets_check("insert my email and insert sign off", "me@example.com and cheers!", true)
+    snippets_check("(insert my email)", "(me@example.com)", false)
+}
+
+test "the longest phrase wins" {
+    snippets_check("Then insert my email signature", "Then Best,\nSam.", false)
+}
+
+test "punctuation is not doubled" {
+    snippets_check("Insert sign off.", "cheers!", true)
+    snippets_check("insert my email signature... Bye", "Best,\nSam. Bye", true)
+    snippets_check("insert sign off) now", "cheers!) now", true)
+}
+
+test "only whole words match" {
+    snippets_check("insert my emails", "insert my emails", false)
+    snippets_check("reinsert my email", "reinsert my email", false)
+    snippets_check("re-insert my email", "re-insert my email", false)
+    snippets_check("insert my email-list", "insert my email-list", false)
+    snippets_check("insert my email's", "insert my email's", false)
+    snippets_check("insertmy email", "insertmy email", false)
+    snippets_check("send my email", "send my email", false)
+    snippets_check("insert", "insert", false)
+    snippets_check("", "", false)
+}
+
+test "output is not matched again" {
+    let items: Vec<Snippet> = [Snippet { phrase: "a", text: "insert a" }]
+    assert snippets_expand(items, "so insert a").text == "so insert a"
+}
+
+test "empty snippets are ignored" {
+    let items: Vec<Snippet> = [
+        Snippet { phrase: "", text: "x" },
+        Snippet { phrase: " .!", text: "x" },
+        Snippet { phrase: "blank", text: "" },
+    ]
+    for said in ["", ".", "blank", "insert blank", "insert "] {
+        let got = snippets_expand(items, said)
+        assert got.text == said
+        assert !got.verbatim
+    }
+}
+
+test "text outside ASCII" {
+    let items: Vec<Snippet> = [
+        Snippet { phrase: "मेरा पता", text: "दिल्ली।" },
+        Snippet { phrase: "Émile's", text: "É. Zola 🖋" },
+    ]
+    assert snippets_expand(items, "मेरा पता।").text == "दिल्ली।"
+    assert snippets_expand(items, "यह insert मेरा पता।").text == "यह दिल्ली।"
+    assert snippets_expand(items, "insert मेरा पताका").text == "insert मेरा पताका"
+    assert snippets_expand(items, "émile’s").text == "É. Zola 🖋"
+    assert snippets_expand(items, "🙂 insert ÉMILE'S 🙂").text == "🙂 É. Zola 🖋 🙂"
+    assert snippets_expand(items, "… — 中文").text == "… — 中文"
+}
+
+test "snippets survive a save and load" {
+    provide { std.sys.MemFs } {
+        let s = Snippets.load("/p/snippets.json")
+        assert s.items.is_empty()
+        s = Snippets.from_items(snippets_sample())
+        s.save("/p/snippets.json")?
+        let back = Snippets.load("/p/snippets.json")
+        assert back.items == snippets_sample()
+    }
+}
+
+test "a bad snippets file is kept aside before saving" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/s.json", "not json")?
+        let s = Snippets.load("/s.json")
+        assert s.items.is_empty()
+        s.save("/s.json")?
+        s.save("/s.json")?
+        assert std.sys.Fs.read_text("/s.json.bad-1")? == "not json"
+        assert !std.sys.Fs.exists("/s.json.bad-2")?
+    }
+}

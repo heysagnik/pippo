@@ -1,0 +1,240 @@
+namespace pippo
+
+pub struct Engines {
+    pub speech: Engine = .Builtin
+    pub language: str = ""
+    pub gpu: bool = false
+    pub polish: str = ""
+}
+
+priv const ENGINE_COHERE: u32 = 0
+priv const ENGINE_POLISH: u32 = 1
+priv const ENGINE_REPLY_BYTES: u64 = 65536
+priv const ENGINE_COHERE_START_MS: u64 = 60000
+priv const ENGINE_COHERE_MS: u32 = 60000
+priv const ENGINE_PARAKEET_MS: u32 = 120000
+priv const ENGINE_PARAKEET_THREADS: u32 = 6
+priv const ENGINE_POLISH_START_MS: u64 = 5000
+priv const ENGINE_POLISH_MS: u32 = 6000
+priv const ENGINE_POLL_MS: i64 = 50
+priv const ENGINE_WARM_SAMPLES: u64 = 16000
+priv const ENGINE_SILENT_PEAK: f32 = 0.004
+priv const ENGINE_BOUNDARY: str = "pippo-audio-boundary"
+
+pub fn engines_gpu(device: Device, found: u32) -> bool {
+    match device {
+        .Auto => found == 2,
+        .Cpu => false,
+        .Gpu => found > 0,
+    }
+}
+
+priv fn engines_stop_speech() needs { NativeHost } {
+    NativeHost.server_stop(ENGINE_COHERE)
+    NativeHost.worker_stop()
+}
+
+priv fn engines_change(mut now: Engines, next: Engines) needs { NativeHost } {
+    if now.speech != next.speech || now.gpu != next.gpu {
+        engines_stop_speech()
+    }
+    if now.polish != next.polish {
+        NativeHost.server_stop(ENGINE_POLISH)
+    }
+    now = Engines { speech: next.speech, language: next.language.clone(), gpu: next.gpu, polish: next.polish.clone() }
+}
+
+priv fn engines_stop() needs { NativeHost } {
+    engines_stop_speech()
+    NativeHost.server_stop(ENGINE_POLISH)
+}
+
+priv fn engine_start(folder: str, slot: u32, runtime: Runtime, arguments: str) -> bool needs { NativeHost } {
+    if NativeHost.server_alive(slot) != 0 {
+        return true
+    }
+    provide { std.mem.Arena } {
+        try {
+            NativeHost.server_start(slot, std.ffi.CStr.from_str(runtime_program(folder, runtime))?, std.ffi.CStr.from_str(arguments)?) != 0
+        } catch {
+            std.Malformed { .. } => false,
+        }
+    }
+}
+
+priv fn engine_cohere_start(folder: str, engines: Engines, engine: SpeechEngine) -> bool needs { NativeHost, std.sys.Clock } {
+    if NativeHost.server_alive(ENGINE_COHERE) != 0 {
+        return true
+    }
+    let device = if engines.gpu { "-ngl 99" } else { "--device none --no-mmproj-offload" }
+    let arguments = "-m \"${speech_file_path(folder, engine.model.file)}\" --mmproj \"${speech_file_path(folder, engine.model.more[0].name)}\" -c 4096 -t 8 --no-webui $device"
+    if !engine_start(folder, ENGINE_COHERE, engine.runtime, arguments) || !engine_ready(ENGINE_COHERE, ENGINE_COHERE_START_MS) {
+        NativeHost.server_stop(ENGINE_COHERE)
+        return false
+    }
+    let silence = Vec.filled<f32>(ENGINE_WARM_SAMPLES, 0.0)
+    let _ = engine_cohere_piece(engines.language, silence.view_of())
+    true
+}
+
+priv fn engine_parakeet_start(folder: str, engines: Engines, engine: SpeechEngine) -> bool needs { NativeHost } {
+    if NativeHost.worker_alive() != 0 {
+        return true
+    }
+    let program = runtime_program(folder, engine.runtime)
+    let runtime = program[0..program.len() - "/transcribe.dll".len()].clone()
+    provide { std.mem.Arena } {
+        try {
+            NativeHost.worker_start(std.ffi.CStr.from_str(runtime)?, std.ffi.CStr.from_str(speech_file_path(folder, engine.model.file))?, if engines.gpu { 1 } else { 0 }, ENGINE_PARAKEET_THREADS) != 0
+        } catch {
+            std.Malformed { .. } => false,
+        }
+    }
+}
+
+priv fn engine_speech_start(folder: str, engines: Engines) -> bool needs { NativeHost, std.sys.Clock } {
+    let .Some(engine) = speech_engine(engines.speech) else { return false }
+    match engines.speech {
+        .Cohere => engine_cohere_start(folder, engines, engine),
+        .Parakeet => engine_parakeet_start(folder, engines, engine) && NativeHost.worker_ready() != 0,
+        .Builtin => false,
+    }
+}
+
+priv fn engines_warm(folder: str, engines: Engines) needs { NativeHost, std.sys.Clock } {
+    if engines.speech != .Builtin {
+        let _ = engine_speech_start(folder, engines)
+    }
+    if !engines.polish.is_empty() {
+        let _ = engine_polish_start(folder, engines)
+    }
+}
+
+priv fn engine_polish_start(folder: str, engines: Engines) -> bool needs { NativeHost } {
+    let device = if engines.gpu { "-ngl 99" } else { "--device none -ngl 0" }
+    engine_start(folder, ENGINE_POLISH, polish_runtime(), "-m \"${speech_file_path(folder, engines.polish)}\" -c 2048 -np 1 -ub 128 -b 256 --cache-ram 0 --ctx-checkpoints 0 -t 4 --no-repack --no-webui $device")
+}
+
+priv fn engine_request(slot: u32, path: str, content_type: str, body: [u8], timeout_ms: u32) -> str needs { NativeHost } {
+    let out = Vec.filled<u8>(ENGINE_REPLY_BYTES, 0)
+    let len = provide { std.mem.Arena } {
+        try {
+            NativeHost.server_request(slot, std.ffi.CStr.from_str(path)?, std.ffi.CStr.from_str(content_type)?, body, mut out.items.slice_mut(0, ENGINE_REPLY_BYTES), timeout_ms).to_u64()
+        } catch {
+            std.Malformed { .. } => 0,
+        }
+    }
+    std.text.from_utf8_slice(out.view_of()[0..len]) ?? ""
+}
+
+priv fn engine_ready(slot: u32, wait_ms: u64) -> bool needs { NativeHost, std.sys.Clock } {
+    let until = NativeHost.now_ms() + wait_ms
+    let nothing: Vec<u8> = []
+    while NativeHost.server_alive(slot) != 0 && NativeHost.now_ms() < until {
+        if !engine_request(slot, "/health", "text/plain", nothing.view_of(), 1000).is_empty() {
+            return true
+        }
+        std.time.sleep(std.time.millis(ENGINE_POLL_MS))
+    }
+    false
+}
+
+priv fn engine_field(reply: str, name: str) -> str {
+    let bytes = std.bytes.of_str(reply)
+    try {
+        std.json.Cursor.new(bytes.view_of()).field(name)?.as_str()?
+    } catch {
+        std.json.Bad { .. } => "",
+    }
+}
+
+@derive(std.Json)
+priv struct PolishRequest {
+    prompt: str
+    n_predict: u32
+    temperature: u32
+    top_k: u32
+    stop: Vec<str>
+    cache_prompt: bool
+}
+
+priv fn engines_polish(folder: str, engines: Engines, draft: str) -> str needs { NativeHost, std.sys.Clock } {
+    if !engine_polish_start(folder, engines) || !engine_ready(ENGINE_POLISH, ENGINE_POLISH_START_MS) {
+        return ""
+    }
+    let request = PolishRequest { prompt: polish_prompt(draft), n_predict: 900, temperature: 0, top_k: 1, stop: ["<|im_end|>"], cache_prompt: true }
+    let body = std.bytes.of_str(std.json.encode(request))
+    engine_field(engine_request(ENGINE_POLISH, "/completion", "application/json", body.view_of(), ENGINE_POLISH_MS), "content").trim().clone()
+}
+
+priv fn engine_part(mut body: Vec<u8>, name: str, value: str) {
+    let text = "--$ENGINE_BOUNDARY\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n"
+    body.push_bytes(std.bytes.of_str(text).view_of())
+}
+
+pub fn engine_form(audio: [f32], language: str) -> Vec<u8> {
+    let body: Vec<u8> = []
+    engine_part(mut body, "response_format", "json")
+    engine_part(mut body, "temperature", "0")
+    if !language.is_empty() {
+        engine_part(mut body, "language", language)
+    }
+    let head = "--$ENGINE_BOUNDARY\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+    body.push_bytes(std.bytes.of_str(head).view_of())
+    let wav = clip_encode(audio)
+    body.push_bytes(wav.view_of())
+    body.push_bytes(std.bytes.of_str("\r\n--$ENGINE_BOUNDARY--\r\n").view_of())
+    body
+}
+
+pub fn engine_spoken(text: str) -> str {
+    let plain = text.replace("\n", " ").trim().clone()
+    let marker = (plain.starts_with("[") && plain.ends_with("]")) || (plain.starts_with("(") && plain.ends_with(")"))
+    if marker { "" } else { plain }
+}
+
+priv fn engine_cohere_piece(language: str, audio: [f32]) -> Option<str> needs { NativeHost } {
+    let body = engine_form(audio, language)
+    let reply = engine_request(ENGINE_COHERE, "/v1/audio/transcriptions", "multipart/form-data; boundary=$ENGINE_BOUNDARY", body.view_of(), ENGINE_COHERE_MS)
+    if reply.is_empty() {
+        return .None
+    }
+    .Some(engine_spoken(engine_field(reply, "text")))
+}
+
+priv fn engine_cohere_hear(language: str, audio: Vec<f32>) -> Option<str> needs { NativeHost } {
+    let text = ""
+    let from: u64 = 0
+    for end in chunk_ends(audio) {
+        let piece = engine_cohere_piece(language, audio.view_of()[from..end])?
+        if !text.is_empty() && !piece.is_empty() {
+            text.push(" ")
+        }
+        text.push(piece)
+        from = end
+    }
+    .Some(text)
+}
+
+priv fn engine_parakeet_hear(audio: Vec<f32>) -> Option<str> needs { NativeHost } {
+    let out = Vec.filled<u8>(ENGINE_REPLY_BYTES, 0)
+    let len = NativeHost.worker_hear(audio.view_of(), mut out.items.slice_mut(0, ENGINE_REPLY_BYTES), ENGINE_PARAKEET_MS).to_u64()
+    if len == 0 {
+        return .None
+    }
+    .Some(engine_spoken(std.text.from_utf8_slice(out.view_of()[0..len]) ?? ""))
+}
+
+priv fn engines_hear(folder: str, engines: Engines, audio: Vec<f32>) -> Option<str> needs { NativeHost, std.sys.Clock } {
+    if short_clip_peak(audio) < ENGINE_SILENT_PEAK {
+        return .Some("")
+    }
+    if !engine_speech_start(folder, engines) {
+        return .None
+    }
+    match engines.speech {
+        .Cohere => engine_cohere_hear(engines.language, audio),
+        .Parakeet => engine_parakeet_hear(audio),
+        .Builtin => .None,
+    }
+}

@@ -97,6 +97,18 @@ Copyright (c) 2026 Anomaly
 ## Inter
 
 `assets/fonts/InterVariable.ttf` (https://github.com/rsms/inter) is licensed under the
-SIL Open Font License 1.1; the full text is in `assets/fonts/Inter-LICENSE.txt`.
+SIL Open Font License 1.1; the full text is in `assets/fonts/Inter-LICENSE.txt`. `pippo.exe`
+contains the font compressed, with the licence, and writes both to
+`%LOCALAPPDATA%\pippo\fonts`.
 pippo ships a modified copy: the shapes of the `cv03` (open six), `cv05` (l with a tail) and
 `cv08` (I with serifs) features are the default ones.
+
+## Optional downloads
+
+pippo downloads these only when you choose them. They are not part of pippo.
+
+- transcribe.cpp (https://github.com/handy-computer/transcribe.cpp), MIT License, with the ggml library (MIT License), miniz (MIT License) and the Silero VAD (MIT License). Its download includes their licence texts.
+- llama.cpp (https://github.com/ggml-org/llama.cpp), MIT License, Copyright (c) 2023-2026 The ggml authors. Its download includes the LLVM OpenMP runtime under the Apache License 2.0 with LLVM exceptions.
+- Cohere Transcribe 2 Nano by Cohere and Cohere Labs (https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), Apache License 2.0, in the GGUF conversion by ggml-org (https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF)
+- Parakeet Ultra by Moondream (https://huggingface.co/moondream/parakeet-ultra), post-trained from NVIDIA's parakeet-tdt-0.6b-v3, Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/), quantized to GGUF by handy-computer (https://huggingface.co/handy-computer/parakeet-ultra-gguf)
+- Qwen3.5 0.8B and 2B dictation cleanup models by Muesli (https://huggingface.co/Muesli-HQ), Apache License 2.0, based on Qwen3.5 by the Qwen team

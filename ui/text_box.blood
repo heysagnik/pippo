@@ -1,0 +1,207 @@
+namespace pippo
+
+priv const UI_BOX_LINE: f32 = 20.0
+priv const UI_BOX_LINES: u64 = 3
+priv const UI_BOX_PAD: f32 = 8.0
+
+priv struct UiRow {
+    from: u64
+    to: u64
+    stops: Vec<u64>
+    offsets: Vec<f32>
+}
+
+priv fn UiRow.x_of(row: UiRow, at: u64) -> f32 {
+    let x: f32 = 0.0
+    for i in 0..row.stops.len() {
+        if row.stops[i] <= at {
+            x = row.offsets[i]
+        }
+    }
+    x
+}
+
+priv fn UiRow.at_x(row: UiRow, x: f32) -> u64 {
+    let best = row.from
+    let nearest: f32 = 1000000.0
+    for i in 0..row.stops.len() {
+        let distance = std.f32.abs(row.offsets[i] - x)
+        if distance < nearest {
+            nearest = distance
+            best = row.stops[i]
+        }
+    }
+    best
+}
+
+priv fn ui_row_add(mut row: UiRow, at: u64, x: f32) {
+    row.stops.push(at)
+    row.offsets.push(x)
+    row.to = at
+}
+
+priv fn ui_row_new(from: u64) -> UiRow {
+    let row = UiRow { from, to: from, stops: [], offsets: [] }
+    ui_row_add(mut row, from, 0.0)
+    row
+}
+
+priv fn ui_word_start(text: str, from: u64, at: u64) -> u64 {
+    let cut = at
+    let bytes = std.bytes.of_str(text)
+    while cut > from && bytes[cut - 1] != ' ' {
+        cut -= 1
+    }
+    if cut == from { at } else { cut }
+}
+
+priv fn UiRow.keep(mut row: UiRow, to: u64) {
+    while row.to > to {
+        let _ = (try row.stops.pop()).ok()
+        let _ = (try row.offsets.pop()).ok()
+        row.to = row.stops[row.stops.len() - 1]
+    }
+}
+
+priv fn ui_rows(mut v: ui.View<UiMsg>, text: str, width: f32) -> Vec<UiRow> {
+    let bytes = std.bytes.of_str(text)
+    let rows: Vec<UiRow> = []
+    let row = ui_row_new(0)
+    let at: u64 = 0
+    while at < text.len() {
+        let next = ui.edit_step(bytes, 0, text.len(), at, true, .Grapheme)
+        if text[at..next] == "\n" {
+            rows.push(std.mem.replace(mut row, ui_row_new(next)))
+        } else {
+            let x = v.measure_text(text[row.from..next].clone(), ui_body())
+            if x > width && at > row.from && text[at..next] != " " {
+                let cut = ui_word_start(text, row.from, at)
+                row.keep(cut)
+                rows.push(std.mem.replace(mut row, ui_row_new(cut)))
+                at = cut
+                continue
+            }
+            ui_row_add(mut row, next, x)
+        }
+        at = next
+    }
+    rows.push(move row)
+    rows
+}
+
+priv fn ui_row_of(rows: Vec<UiRow>, caret: u64) -> u64 {
+    let found: u64 = 0
+    for i in 0..rows.len() {
+        if rows[i].from <= caret {
+            found = i
+        }
+    }
+    found
+}
+
+priv fn ui_rows_at(rows: Vec<UiRow>, x: f32, y: f32) -> u64 {
+    let line = std.f32.max(0.0, std.f32.floor((y - UI_BOX_PAD) / UI_BOX_LINE)).to_u64()
+    rows[std.num.min<u64>(line, rows.len() - 1)].at_x(x - UI_M)
+}
+
+priv fn ui_rows_vertical(rows: Vec<UiRow>, caret: u64, down: bool) -> u64 {
+    let line = ui_row_of(rows, caret)
+    let x = rows[line].x_of(caret)
+    if down {
+        if line + 1 >= rows.len() { rows[line].to } else { rows[line + 1].at_x(x) }
+    } else {
+        if line == 0 { rows[line].from } else { rows[line - 1].at_x(x) }
+    }
+}
+
+priv fn ui_box_place(at: UiBoxId, caret: u64, extend: bool, drag: bool) -> ui.Reply<UiMsg> {
+    .Send(.Edit { at, op: .Place { at: caret, extend, drag } })
+}
+
+priv fn ui_box_key(at: UiBoxId, rows: Vec<UiRow>, caret: u64, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<UiMsg> {
+    let plain = !mods.cmd && !mods.ctrl && !mods.opt
+    match key {
+        .Enter => if plain { .Send(.EditText { at, text: "\n" }) } else { .Pass },
+        .Space => if plain { .Send(.EditText { at, text: " " }) } else { .Pass },
+        .Up => ui_box_place(at, ui_rows_vertical(rows, caret, false), mods.shift, false),
+        .Down => ui_box_place(at, ui_rows_vertical(rows, caret, true), mods.shift, false),
+        .Home => ui_box_place(at, if mods.cmd { 0 } else { rows[ui_row_of(rows, caret)].from }, mods.shift, false),
+        .End => ui_box_place(at, if mods.cmd { rows[rows.len() - 1].to } else { rows[ui_row_of(rows, caret)].to }, mods.shift, false),
+        _ => {
+            let edit = ui.edit_key(key, mods)
+            if edit == .Pass { .Pass } else { .Send(.Edit { at, op: .Key { key: edit } }) }
+        },
+    }
+}
+
+priv fn ui_box_input(at: UiBoxId, rows: Vec<UiRow>, editing: (u64, bool), known: f32, ev: ui.InputEvent) -> ui.Reply<UiMsg> {
+    let (caret, dragging) = editing
+    let width = ev.rect.w - 2.0 * UI_M
+    match ev.kind {
+        .Down { button, clicks: _ } => if button == .Left { ui_box_place(at, ui_rows_at(rows, ev.x, ev.y), ev.mods.shift, true) } else { .Pass },
+        .Move => if dragging {
+            ui_box_place(at, ui_rows_at(rows, ev.x, ev.y), true, true)
+        } else if width > 0.0 && std.f32.abs(width - known) > 0.5 {
+            .Send(.Edit { at, op: .Measure { width } })
+        } else {
+            .Pass
+        },
+        .Up { button: _ } => .Send(.Edit { at, op: .Release }),
+        .Focus => .Send(.Edit { at, op: .Focus { width } }),
+        .Blur => .Send(.Edit { at, op: .Blur }),
+        .Text { text } => .Send(.EditText { at, text: text.clone() }),
+        .Key { key, repeat: _ } => ui_box_key(at, rows, caret, key, ev.mods),
+        _ => .Pass,
+    }
+}
+
+priv fn ui_box_bar(mut v: ui.View<UiMsg>, key: str, left: f32, width: f32, color: ui.Color) {
+    v.row(key, ui.Box { h: .Fixed { pt: UI_BOX_LINE }, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        ui_box(mut v, "bar", .Fixed { pt: width }, .Fixed { pt: UI_BOX_LINE }, color, 0.0)
+    }
+}
+
+priv fn ui_box_row(mut v: ui.View<UiMsg>, text: str, row: UiRow, i: u64, caret_here: bool, m: UiEditing, t: UiTheme) {
+    v.stack("row-$i", ui.Box { h: .Fixed { pt: UI_BOX_LINE } }) { mut v =>
+        let from = std.num.max<u64>(row.from, m.start())
+        let to = std.num.min<u64>(row.to, m.end())
+        if m.focused && from < to {
+            ui_box_bar(mut v, "selection", row.x_of(from), row.x_of(to) - row.x_of(from), t.accent.mix_srgb(t.field, 0.6))
+        }
+        ui_text(mut v, "text", text[row.from..row.to].clone(), .Hug, ui_body(), t.text)
+        if m.focused && caret_here {
+            ui_box_bar(mut v, "caret", row.x_of(m.caret), 1.5, t.text)
+        }
+    }
+}
+
+pub fn ui_text_box(m: UiModel, mut v: ui.View<UiMsg>, at: UiBoxId, hint: str, value: str, t: UiTheme) {
+    let editing = if m.edit.at == at { ui_edit_view(m.edit) } else { ui_editing_new(at) }
+    let rows = ui_rows(mut v, value, editing.width)
+    let caret_row = ui_row_of(rows, editing.caret)
+    let style = v.style(ui.Style { bg: .Some(t.field), radius: UI_R, border_w: 1.0, border: .Some(if editing.focused { t.accent } else { t.field }) })
+    let shown = std.num.max<u64>(rows.len(), UI_BOX_LINES)
+    v.col("box", ui.Box { style, h: .Fixed { pt: shown.to_f32() * UI_BOX_LINE + 2.0 * UI_BOX_PAD }, pad: ui.Insets.xy(UI_M, UI_BOX_PAD) }) { mut v =>
+        if value.is_empty() && !editing.focused {
+            ui_text(mut v, "hint", hint, .Fill, ui_body(), t.faint)
+        } else {
+            for i in 0..rows.len() {
+                ui_box_row(mut v, value, rows[i], i, i == caret_row, editing, t)
+            }
+        }
+    }
+    v.describe_label(if value.is_empty() { hint.clone() } else { value.clone() })
+    let held = (editing.caret, editing.dragging)
+    let width = editing.width
+    v.on_input { move ev => ui_box_input(at, rows, held, width, ev) }
+}
+
+priv fn ui_edit_view(e: UiEditing) -> UiEditing {
+    let copy = ui_editing_new(e.at)
+    copy.focused = e.focused
+    copy.dragging = e.dragging
+    copy.anchor = e.anchor
+    copy.caret = e.caret
+    copy.width = e.width
+    copy
+}

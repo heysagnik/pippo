@@ -1,0 +1,92 @@
+namespace pippo
+
+@derive(Copy, Eq, Show)
+pub enum UiCleanup {
+    Off
+    Quick
+    Smart
+}
+
+pub fn UiModel.cleanup(m: UiModel) -> UiCleanup {
+    if m.settings.polish {
+        .Smart
+    } else if m.settings.output.cleanup {
+        .Quick
+    } else {
+        .Off
+    }
+}
+
+pub fn ui_spoken_language(mut v: ui.View<UiMsg>, title: str, m: UiModel, t: UiTheme) {
+    let now = m.settings.model_language
+    let languages: Vec<SpeechLanguage> = [SpeechLanguage { code: "", name: "Auto" }]
+    if speech_engine(m.settings.engine) is .Some(engine) {
+        for language in engine.languages {
+            languages.push(language.clone())
+        }
+    }
+    let name = "Auto"
+    for language in languages {
+        if language.code == now {
+            name = language.name.clone()
+        }
+    }
+    ui_row(mut v, "spoken", title, if now.is_empty() { "Detected for each dictation" } else { "The one you dictate in" }, t.muted, t) { mut v =>
+        ui_select(mut v, title, name, m.menu == .SpokenLanguage, t, .Menu(.SpokenLanguage)) { mut v =>
+            for language in languages {
+                ui_choice(mut v, "spoken-${language.code}", language.name, language.code == now, t, .SpokenLanguage(language.code.clone()))
+            }
+        }
+    }
+}
+
+pub fn ui_device_name(device: Device) -> str {
+    match device {
+        .Auto => "Auto",
+        .Cpu => "CPU",
+        .Gpu => "GPU",
+    }
+}
+
+pub fn ui_device(mut v: ui.View<UiMsg>, title: str, m: UiModel, t: UiTheme) {
+    let now = m.settings.device
+    let about = if engines_gpu(now, m.gpu) { "Using the graphics card" } else { "Using the processor" }
+    ui_row(mut v, "device", title, about, t.muted, t) { mut v =>
+        ui_select(mut v, title, ui_device_name(now), m.menu == .Device, t, .Menu(.Device)) { mut v =>
+            let devices: Vec<Device> = [.Auto, .Cpu, .Gpu]
+            for device in devices {
+                ui_choice(mut v, "device-${ui_device_name(device)}", ui_device_name(device), device == now, t, .UseDevice(device))
+            }
+        }
+    }
+}
+pub fn UiModel.use_builtin(mut m: UiModel) {
+    m.settings.engine = .Builtin
+}
+
+pub fn UiModel.use_cleanup(mut m: UiModel, cleanup: UiCleanup) -> UiEffect needs { std.sys.Fs } {
+    m.settings.output.cleanup = cleanup != .Off
+    m.settings.polish = cleanup == .Smart
+    ui_save_settings(mut m)
+    .Configure
+}
+
+pub fn UiModel.use_engine(mut m: UiModel, at: u64) -> UiEffect needs { std.sys.Fs } {
+    let engines = speech_engines()
+    if at >= engines.len() || !m.ready(engines[at].model.file) || !m.ready(engines[at].runtime.folder) {
+        return .None
+    }
+    let spoken = speech_base(m.spoken())
+    m.settings.model_language = if engines[at].speaks(spoken) { spoken.clone() } else { "" }
+    m.settings.engine = engines[at].id
+    ui_save_settings(mut m)
+    .Configure
+}
+pub fn UiModel.use_polish(mut m: UiModel, at: u64) -> UiEffect needs { std.sys.Fs } {
+    let models = polish_models()
+    if at >= models.len() || !m.ready(models[at].file) || !m.ready(polish_runtime().folder) {
+        return .None
+    }
+    m.settings.polish_model = models[at].id.clone()
+    m.use_cleanup(.Smart)
+}

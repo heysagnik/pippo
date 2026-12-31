@@ -1,0 +1,58 @@
+namespace pippo
+
+pub fn command_is_mark(c: std.text.Char) -> bool {
+    c == '.' || c == ',' || c == '!' || c == '?' || c == ';' || c == ':'
+}
+
+pub fn command_is_sentence_end(c: std.text.Char) -> bool {
+    c == '.' || c == '!' || c == '?'
+}
+
+pub fn command_is_closer(c: std.text.Char) -> bool {
+    c == '"' || c == ')' || c == ']' || c == 0x201D || c == 0x2019
+}
+
+pub fn command_is_word(c: std.text.Char) -> bool {
+    std.text.is_alphabetic(c) || (c >= '0' && c <= '9')
+}
+
+pub fn command_holds_word(c: std.text.Char) -> bool {
+    command_is_word(c) || c == '\'' || c == 0x2019 || c == '-' || c == '_'
+}
+
+pub fn command_is_closer_at(chars: Vec<std.text.Char>, at: u64) -> bool {
+    command_is_closer(chars[at]) && (at + 1 == chars.len() || !command_is_word(chars[at + 1]))
+}
+
+pub fn command_only_marks(chars: Vec<std.text.Char>, from: u64, to: u64) -> bool {
+    for i in from..to {
+        if !(std.text.is_whitespace(chars[i]) || command_is_mark(chars[i])) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn command_skip(chars: Vec<std.text.Char>, from: u64, marks: bool) -> u64 {
+    let at = from
+    while at < chars.len() && (proc_is_space(chars[at]) || (marks && command_is_mark(chars[at])) || chars[at] == ',') {
+        at += 1
+    }
+    at
+}
+
+pub fn command_space_start(chars: Vec<std.text.Char>, end: u64) -> u64 {
+    let at = end
+    while at > 0 && proc_is_space(chars[at - 1]) {
+        at -= 1
+    }
+    at
+}
+
+pub fn command_space_end(chars: Vec<std.text.Char>, start: u64) -> u64 {
+    let at = start
+    while at < chars.len() && proc_is_space(chars[at]) {
+        at += 1
+    }
+    at
+}

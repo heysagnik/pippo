@@ -16,6 +16,8 @@ pub struct Heard {
     pub text: str
     pub language: str = ""
     pub clip: str = ""
+    pub verbatim: bool = false
+    pub amends: Vec<Amend> = []
 }
 
 @derive(Copy, Eq, Show)
@@ -26,4 +28,5 @@ pub enum HotkeyAction {
     Cancel
     /// Paste the last dictation again; also cancels a recording these keys began.
     PasteLast
+    UndoLast
 }

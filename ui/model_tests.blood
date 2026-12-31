@@ -123,22 +123,8 @@ test "changing the page closes its menu and stops recording a shortcut" {
         let _ = m.update(.Page(.History), 0)
         assert m.page == .History && m.recording is .None
         let _ = m.update(.Menu(.Retention), 0)
-        let _ = m.update(.Page(.Microphone), 0)
+        let _ = m.update(.Page(.Home), 0)
         assert m.menu == .None
-    }
-}
-
-test "the search finds settings by their words, and a page ends it" {
-    provide { std.sys.MemFs } {
-        let m = UiModel.load("/d", 0)
-        let _ = m.update(.Find("  Bluetooth MIC "), 0)
-        assert m.finding()
-        assert ui_found(.Microphone, m) == [.Bluetooth]
-        assert ui_found(.History, m).is_empty()
-        let _ = m.update(.Find("history"), 0)
-        assert ui_found(.History, m).len() == ui_page_settings(.History, m).len()
-        let _ = m.update(.Page(.General), 0)
-        assert !m.finding()
     }
 }
 
@@ -268,7 +254,7 @@ test "a recorded shortcut is saved, and opening a dialog stops recording" {
         assert m.recording is .None
         assert Settings.load("/d/settings.json").shortcut.label() == "Right Ctrl"
         let _ = m.update(.RecordShortcut(.Dictation), 0)
-        let _ = m.update(.Past(true), 0)
+        let _ = m.update(.Models(true), 0)
         assert m.recording is .None
         let _ = m.update(.Recorded { slot: .PasteLast, step: .Take(Shortcut { vk: 0x78 }) }, 0)
         let _ = m.update(.UseMode(.Tap), 0)
@@ -344,9 +330,9 @@ test "English letters are offered for Hindi and Marathi, and remembered" {
         assert m.romanizing() == "hi"
         let _ = m.update(.UseLanguage(Speech { model: "hi-mr-ur", language: "ur" }), 0)
         assert m.romanizing() == ""
-        assert !ui_page_settings(.Transcription, m).contains(.Romanize)
+        assert !ui_page_settings(.Intelligence, m).contains(.Romanize)
         let _ = m.update(.UseLanguage(Speech { model: "hi-mr-ur", language: "mr" }), 0)
-        assert ui_page_settings(.Transcription, m).contains(.Romanize)
+        assert ui_page_settings(.Intelligence, m).contains(.Romanize)
         assert m.update(.ToggleRomanize, 0) is .Configure
         assert m.config().processing.marathi_letters && m.config().processing.hindi_letters
         let _ = m.update(.UseLanguage(Speech { model: "hi-mr-ur", language: "hi" }), 0)
@@ -360,17 +346,17 @@ test "English letters are offered for Bengali and on by default" {
         std.sys.Fs.make_dir_all("/d/models")?
         std.sys.write_text(speech_path("/d", "bn"), "x")?
         let m = UiModel.load("/d", 0)
-        assert ui_page_settings(.Transcription, m).contains(.RomanizeBengali)
+        assert ui_page_settings(.Intelligence, m).contains(.RomanizeBengali)
         let _ = m.update(.UseLanguage(Speech { model: "bn", language: "bn" }), 0)
         assert m.config().processing.bengali_letters
         assert m.update(.ToggleRomanizeBengali, 0) is .Configure
         assert !Settings.load("/d/settings.json").output.bengali_letters
         let _ = m.update(.UseLanguage(Speech { model: "gu-bn-pa-si-or-as", language: "as" }), 0)
-        assert !ui_page_settings(.Transcription, m).contains(.RomanizeBengali)
+        assert !ui_page_settings(.Intelligence, m).contains(.RomanizeBengali)
     }
 }
 
-test "a correction made twice joins the vocabulary and removing it sticks" {
+test "a weak correction made twice joins the vocabulary and removing it sticks" {
     provide { std.sys.MemFs } {
         let m = UiModel.load("/d", 0)
         assert m.settings.learn
@@ -385,5 +371,30 @@ test "a correction made twice joins the vocabulary and removing it sticks" {
             let _ = m.update(.Corrected([Correction { heard: "cloud", written: "Claude" }]), 0)
         }
         assert m.words.is_empty()
+    }
+}
+
+pub fn ui_page_settings(page: UiPage, m: UiModel) -> Vec<UiSetting> {
+    let settings: Vec<UiSetting> = []
+    for group in ui_page_groups(page, m) {
+        for setting in group.settings {
+            settings.push(setting)
+        }
+    }
+    settings
+}
+
+test "a clear fix joins at once and undo takes it back for good" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let fix = Correction { heard: "github", written: "GitHub", sure: true }
+        assert m.update(.Corrected([Correction { heard: fix.heard.clone(), written: fix.written.clone(), sure: true }]), 0) is .Configure
+        assert m.notice == "Learned “GitHub”"
+        assert m.config().vocabulary == "github => GitHub"
+        assert m.update(.Unlearn, 0) is .Configure
+        assert m.config().vocabulary == ""
+        assert m.update(.Unlearn, 0) is .None
+        assert m.update(.Corrected([Correction { heard: fix.heard.clone(), written: fix.written.clone(), sure: true }]), 0) is .None
+        assert m.config().vocabulary == ""
     }
 }

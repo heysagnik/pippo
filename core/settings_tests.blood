@@ -45,3 +45,11 @@ test "a setting from another version is passed over, and percentages are held in
         assert back.mic_ready && back.lower_to == 100
     }
 }
+
+test "settings from before the model change keep everything else" {
+    provide { std.sys.MemFs } {
+        try { std.sys.write_text("/old.json", "{\"engine\":\"Whisper\",\"whisper_model\":\"base\",\"learn\":false}")? } catch { std.sys.IoError { .. } => { assert false } }
+        let settings = Settings.load("/old.json")
+        assert settings.engine == .Builtin && !settings.learn
+    }
+}

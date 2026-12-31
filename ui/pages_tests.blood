@@ -1,0 +1,454 @@
+namespace pippo
+
+priv struct UiPages {
+    model: UiModel
+    sent: Vec<UiMsg>
+}
+
+priv fn pages_draw(app: UiPages, mut v: ui.View<UiMsg>) { ui_draw(.Main, app.model, mut v, PAGES_NOW) }
+
+priv fn pages_on(mut app: UiPages, move msg: UiMsg, move cmds: ui.Cmds<UiMsg>) -> ui.Cmds<UiMsg> {
+    app.sent.push(move msg)
+    cmds
+}
+
+priv const PAGES_NOW: u64 = 1800000000000
+
+priv fn pages_model(page: UiPage) -> UiModel needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all("/d/models")? } catch { std.sys.IoError { .. } => { assert false } }
+    try { std.sys.write_text(speech_path("/d", "bn"), "x")? } catch { std.sys.IoError { .. } => { assert false } }
+    try { std.sys.write_text(speech_file_path("/d", speech_vad().name), "x")? } catch { std.sys.IoError { .. } => { assert false } }
+    for name in ["snippets.json", "settings.json", "history.json", "usage.json"] {
+        try { if std.sys.Fs.exists("/d/$name")? { std.sys.Fs.remove("/d/$name")? } } catch { std.sys.IoError { .. } => { assert false } }
+    }
+    let m = UiModel.load("/d", PAGES_NOW)
+    m.page = page
+    m.snippets.items.push(Snippet { phrase: "my signature", text: "Best,\nSam" })
+    m.settings.custom_commands.push(CommandAlias { phrase: "next one", action: "new line" })
+    m.settings.paused_apps.push("game.exe")
+    m.history.add(PAGES_NOW, Heard { text: "hello" }, "notepad.exe", .Week)
+    for back in 0..40u64 {
+        for _ in 0..(back % 5) {
+        }
+    }
+    m
+}
+
+priv fn pages_places(app: UiPages, label: str, width: f32, height: f32) -> Vec<ui.Rect> {
+    let w = ui.Scene.open<UiMsg>(4096, width, height)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, pages_draw)
+    let found: Vec<ui.Rect> = []
+    let named = "$label, "
+    for node in w.a11y.update.nodes {
+        let said = w.a11y.speak(node.id)
+        if said == label || said.starts_with(named) {
+            if w.rect_of(node.id) is .Some(rect) {
+                found.push(rect)
+            }
+        }
+    }
+    found
+}
+
+priv fn pages_click(mut app: UiPages, label: str, width: f32) -> bool needs { std.sys.Fs } {
+    let places = pages_places(app, label, width, 4000.0)
+    if places.is_empty() {
+        return false
+    }
+    let at = places[0]
+    let x = at.x + at.w / 2.0
+    let y = at.y + at.h / 2.0
+    let w = ui.Scene.open<UiMsg>(4096, width, 4000.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, pages_draw)
+    w.input_with(mut app, .Down { x, y }, pages_draw, pages_on)
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, pages_draw)
+    w.input_with(mut app, .Up { x, y }, pages_draw, pages_on)
+    let sent = std.mem.replace(mut app.sent, [])
+    for msg in move sent {
+        let _ = app.model.update(move msg, PAGES_NOW)
+    }
+    true
+}
+
+test "the new pages draw wide and narrow without spilling sideways" {
+    provide { std.sys.MemFs } {
+        for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
+            for page in [UiPage.Home, .Dictionary, .Snippets, .Commands, .Intelligence, .History, .Settings] {
+                let app = UiPages { model: pages_model(page), sent: [] }
+                let w = ui.Scene.open<UiMsg>(4096, width, 4000.0)
+                let shell = ui.FakeShell {}
+                let _ = w.step_with(app, mut shell, ui.OutlineText {}, pages_draw)
+                for node in w.a11y.update.nodes {
+                    if w.rect_of(node.id) is .Some(rect) {
+                        assert rect.x + rect.w <= width + 0.5
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "every page is in the sidebar of the shortest window" {
+    provide { std.sys.MemFs } {
+        for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
+            let app = UiPages { model: pages_model(.Home), sent: [] }
+            for page in ui_pages() {
+                let places = pages_places(app, ui_page_name(page), width, UI_WINDOW_MIN_H)
+                assert !places.is_empty()
+                assert places[0].y + places[0].h <= UI_WINDOW_MIN_H
+                assert places[0].h >= 27.0
+            }
+        }
+    }
+}
+
+test "snippets are added and removed, and keep their lines" {
+    provide { std.sys.MemFs } {
+        for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
+            let app = UiPages { model: pages_model(.Snippets), sent: [] }
+            assert pages_click(mut app, "Add snippet", width)
+            assert app.model.snippets.items.len() == 2
+            assert pages_click(mut app, "Remove snippet", width)
+            assert app.model.snippets.items.len() == 1
+        }
+    }
+}
+
+test "examples are saved only once added" {
+    provide { std.sys.MemFs } {
+        for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
+            let app = UiPages { model: pages_model(.Snippets), sent: [] }
+            app.model.snippets.items = []
+            assert app.model.config().snippets.is_empty()
+            try { assert !std.sys.Fs.exists("/d/snippets.json")? } catch { std.sys.IoError { .. } => { assert false } }
+            assert pages_click(mut app, "Add", width)
+            assert app.model.snippets.items == [ui_snippet_examples()[0].clone()]
+            assert Snippets.load("/d/snippets.json").items.len() == 1
+            assert pages_places(app, "Add", width, 4000.0).is_empty()
+        }
+    }
+}
+
+test "every command opens its example without spilling" {
+    provide { std.sys.MemFs } {
+        for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
+            let app = UiPages { model: pages_model(.Commands), sent: [] }
+            for group in ui_command_groups() {
+                for row in group.rows {
+                    assert pages_click(mut app, "About ${row.say}", width)
+                    assert app.model.command_open == row.say
+                    for place in pages_places(app, "About ${row.say}", width, 4000.0) {
+                        assert place.x + place.w <= width + 0.5
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "every command's example is changed by the command" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Commands)
+        for group in ui_command_groups() {
+            for row in group.rows {
+                let sample = ui_command_sample(group.tab, row)
+                assert ui_command_result(m, sample) != sample
+            }
+        }
+    }
+}
+
+test "searching narrows the commands" {
+    let found = ui_commands_matching(ui_command_groups(), " Question ")
+    assert found.len() == 1
+    assert found[0].rows[0].say == "question mark"
+    assert ui_commands_matching(ui_command_groups(), "zzz").is_empty()
+    assert ui_commands_matching(ui_command_groups(), "").len() == ui_command_groups().len()
+}
+test "voice commands switch, add, pick an action and remove" {
+    provide { std.sys.MemFs } {
+        for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
+            let app = UiPages { model: pages_model(.Commands), sent: [] }
+            app.model.settings.output.commands = true
+            app.model.settings.output.numbers = true
+            assert pages_click(mut app, "Commands, switch", width)
+            assert !app.model.settings.output.commands
+            assert pages_click(mut app, "Numbers, emails and links, switch", width)
+            assert !app.model.settings.output.numbers
+            assert pages_click(mut app, "Add phrase", width)
+            assert app.model.settings.custom_commands.len() == 2
+            assert pages_click(mut app, "Command, new line", width)
+            assert app.model.menu == .CommandAction(0)
+            assert pages_click(mut app, "new paragraph, button", width)
+            assert app.model.settings.custom_commands[0].action == "new paragraph"
+            assert app.model.menu == .None
+            assert pages_click(mut app, "Remove phrase", width)
+            assert app.model.settings.custom_commands.len() == 1
+        }
+    }
+}
+
+test "trying a phrase shows what would be pasted" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Commands)
+        m.try_text = "Hello, next one, world."
+        assert ui_try(m).text == "Hello\nWorld."
+        m.try_text = "Scratch that."
+        assert ui_try(m).undo
+        m.try_text = "My signature."
+        assert ui_try(m).text == "Best,\nSam"
+        m.settings.output.commands = false
+        m.try_text = "Scratch that."
+        assert !ui_try(m).undo
+    }
+}
+
+test "every listed command and action is a real one" {
+    let said: u64 = 0
+    for group in ui_cheats() {
+        for row in group.rows {
+            let listed = if row.also.is_empty() { row.say.clone() } else { "${row.say}, ${row.also}" }
+            for phrase in listed.split(", ") {
+                assert commands_apply("literal $phrase").text == phrase
+                said += 1
+            }
+        }
+    }
+    assert said == 75
+    for action in ui_command_actions() {
+        assert commands_apply("literal $action").text == action
+    }
+}
+
+test "paused apps are added from the recent ones and removed" {
+    provide { std.sys.MemFs } {
+        for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
+            let app = UiPages { model: pages_model(.Settings), sent: [] }
+                        assert pages_click(mut app, "Stop pausing in game.exe", width)
+            assert app.model.settings.paused_apps.is_empty()
+            assert !pages_places(app, "Undo the last paste, Ctrl+Alt+Z. Change", width, 4000.0).is_empty()
+        }
+    }
+}
+
+priv fn pages_app(exe: str, name: str) -> UiApp { UiApp { exe: exe.clone(), name: name.clone(), at: 0, image: ui.ImageId.none() } }
+
+test "typing finds installed apps, best first, without the paused ones" {
+    let apps: Vec<UiApp> = [pages_app("onenote.exe", "OneNote"), pages_app("notepad.exe", "Notepad"), pages_app("code.exe", "Visual Studio Code"), pages_app("game.exe", "Note Game")]
+    assert ui_app_matches(apps, ["game.exe"], "note") == [1, 0]
+    assert ui_app_matches(apps, [], "studio") == [2]
+    assert ui_app_matches(apps, [], "  ").is_empty()
+}
+
+test "an app is picked with the keyboard or the mouse" {
+    provide { std.sys.MemFs } {
+        for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
+            let app = UiPages { model: pages_model(.Settings), sent: [] }
+            app.model.apps = [pages_app("notepad.exe", "Notepad"), pages_app("onenote.exe", "OneNote")]
+            app.model.apps_ready = true
+            let _ = app.model.update(.PauseDraft("note"), PAGES_NOW)
+            assert app.model.picked_app() == "notepad.exe"
+            let _ = app.model.update(.PauseMove(true), PAGES_NOW)
+            assert app.model.picked_app() == "onenote.exe"
+            assert pages_click(mut app, "Notepad", width)
+            assert app.model.settings.paused_apps == ["game.exe", "notepad.exe"]
+            assert app.model.pause_draft.is_empty()
+            let _ = app.model.update(.PauseDraft("Zed"), PAGES_NOW)
+            assert app.model.picked_app() == "zed.exe"
+        }
+    }
+}
+
+test "every setting has one place" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Home)
+        let seen: Vec<UiSetting> = []
+        for page in ui_pages() {
+            for setting in ui_page_settings(page, m) {
+                assert setting == .Language || !seen.contains(setting)
+                seen.push(setting)
+            }
+        }
+        assert seen.contains(.Indicator) && seen.contains(.SpeechModel) && seen.contains(.Language)
+    }
+}
+
+priv fn pages_install(mut m: UiModel, model: LocalModel, runtime: Runtime) needs { std.sys.Fs } {
+    for folder in ["/d/models/llama-b13638", "/d/models/llama-b13638-vulkan", "/d/models/transcribe-0.6.0/transcribe-native-windows-x86_64-cpu-vulkan"] {
+        try { std.sys.Fs.make_dir_all(folder)? } catch { std.sys.IoError { .. } => { assert false } }
+    }
+    try { std.sys.write_text(runtime_program("/d", runtime), "x")? } catch { std.sys.IoError { .. } => { assert false } }
+    for file in model.downloads() {
+        try { std.sys.write_text(speech_file_path("/d", file.name), "x")? } catch { std.sys.IoError { .. } => { assert false } }
+    }
+    m.scan_local()
+}
+
+test "Intelligence opens a picker for the speech model and one for tidying" {
+    provide { std.sys.MemFs } {
+        for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
+            let app = UiPages { model: pages_model(.Intelligence), sent: [] }
+            assert pages_places(app, "Download 92 MB", width, 4000.0).is_empty()
+            assert pages_click(mut app, "Speech model, ${ui_speech_value(app.model)}", width)
+            assert app.model.models_open
+            assert !pages_places(app, "Language packs", width, 4000.0).is_empty()
+            assert pages_click(mut app, "Language packs", width)
+            assert app.model.models_all
+            assert pages_click(mut app, "Back", width)
+            assert !app.model.models_all
+            let _ = app.model.update(.Models(false), PAGES_NOW)
+            assert pages_click(mut app, "Language packs, ${ui_packs_value(app.model)}", width)
+            assert app.model.models_all
+            let _ = app.model.update(.Models(false), PAGES_NOW)
+            let _ = app.model.update(.Tidy(true), PAGES_NOW)
+            assert app.model.tidy_open
+        }
+    }
+}
+
+test "downloading a model leaves the choice alone until it is used" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Intelligence)
+        assert m.update(.FetchEngine(0), PAGES_NOW) is .Fetch(_)
+        assert m.settings.engine == .Builtin
+        m.download = .None
+        assert m.update(.UseEngine(0), PAGES_NOW) is .None
+        let cohere = speech_engines()[0]
+        pages_install(mut m, cohere.model, cohere.runtime)
+        assert m.update(.UseEngine(0), PAGES_NOW) is .Configure
+        assert m.config().engines.speech == .Cohere
+        assert m.update(.UseAuto, PAGES_NOW) is .Configure
+        assert m.settings.engine == .Builtin
+        assert m.config().engines.speech == .Builtin
+    }
+}
+
+test "a model with a missing part is not ready" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Intelligence)
+        let cohere = speech_engines()[0]
+        pages_install(mut m, cohere.model, cohere.runtime)
+        try { std.sys.Fs.remove(speech_file_path("/d", cohere.model.more[0].name))? } catch { std.sys.IoError { .. } => { assert false } }
+        m.scan_local()
+        assert m.update(.UseEngine(0), PAGES_NOW) is .None
+    }
+}
+
+test "the dictation language follows the model when it speaks it" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Intelligence)
+        let _ = m.update(.UseLanguage(Speech { model: "fr-de", language: "de" }), PAGES_NOW)
+        let parakeet = speech_engines()[1]
+        pages_install(mut m, parakeet.model, parakeet.runtime)
+        let _ = m.update(.UseEngine(1), PAGES_NOW)
+        assert m.settings.model_language == "de"
+        assert m.spoken_name() == "German"
+    }
+}
+
+test "a model that lacks the language is not offered and hears no language of it" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Intelligence)
+        let _ = m.update(.UseLanguage(Speech { model: "bn", language: "bn" }), PAGES_NOW)
+        let offers = ui_speech_offers(m)
+        assert offers[0].key == "pack-bn" && offers[0].name == "Built-in" && offers[0].wrong == .Some(144)
+        assert offers.len() == 1
+        assert !speech_engines()[0].speaks("bn") && !speech_engines()[1].speaks("hi")
+        assert speech_engines()[0].speaks("zh-Hans") && speech_engines()[1].speaks("de")
+        assert facts_builtin_wrong("en-es-it-pt", "en") is .None
+        assert facts_builtin_wrong("en-ru-uk", "en") == .Some(78)
+        let _ = m.update(.UseAuto, PAGES_NOW)
+        let all = ui_speech_offers(m)
+        assert all[0].key == "builtin-auto" && all.len() == 3
+    }
+}
+
+test "the graphics card is used only when there is one and the choice allows it" {
+    assert engines_gpu(.Auto, 2) && !engines_gpu(.Auto, 1) && !engines_gpu(.Auto, 0)
+    assert engines_gpu(.Gpu, 1) && !engines_gpu(.Gpu, 0)
+    assert !engines_gpu(.Cpu, 2)
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Intelligence)
+        let cohere = speech_engines()[0]
+        pages_install(mut m, cohere.model, cohere.runtime)
+        let _ = m.update(.UseEngine(0), PAGES_NOW)
+        assert !pages_shows(m, .Device)
+        m.gpu = 2
+        assert pages_shows(m, .Device) && m.config().engines.gpu
+        assert m.update(.UseDevice(.Cpu), PAGES_NOW) is .Configure
+        assert !m.config().engines.gpu
+    }
+}
+
+priv fn pages_shows(m: UiModel, wanted: UiSetting) -> bool {
+    for group in ui_page_groups(.Intelligence, m) {
+        if group.settings.contains(wanted) {
+            return true
+        }
+    }
+    false
+}
+test "tidy offers reflect the choice in use" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Intelligence)
+        let _ = m.update(.UseCleanup(.Off), PAGES_NOW)
+        assert ui_tidy_offers(m)[0].state == .InUse && ui_tidy_value(m) == "Off"
+        assert m.update(.UsePolish(0), PAGES_NOW) is .None
+        pages_install(mut m, polish_models()[0], polish_runtime())
+        assert m.update(.UsePolish(0), PAGES_NOW) is .Configure
+        assert m.settings.polish && ui_tidy_offers(m)[2].state == .InUse
+        assert ui_tidy_value(m) == "Smart tidy"
+    }
+}
+
+test "usage is counted by day even when history is off" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Home)
+        m.settings.history = .Off
+        let _ = m.update(.Delivered { heard: Heard { text: "three small words" }, app: "a.exe" }, PAGES_NOW)
+        assert m.usage.on(usage_day(PAGES_NOW, 0)) == 3
+        assert Usage.load("/d/usage.json", m.history, 0).on(usage_day(PAGES_NOW, 0)) == 3
+        assert usage_weekday(usage_day(0, 0)) == 3
+        assert usage_day(HISTORY_DAY_MS - 1, 60) == 1
+    }
+}
+
+test "appearance follows Windows until chosen" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Settings)
+        m.follow_system_theme(true)
+        assert m.dark
+        let _ = m.update(.UseAppearance(.Light), PAGES_NOW)
+        assert !m.dark
+        let _ = m.update(.UseAppearance(.System), PAGES_NOW)
+        assert m.dark
+    }
+}
+
+test "history is listed on its page" {
+    provide { std.sys.MemFs } {
+        for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
+            let app = UiPages { model: pages_model(.History), sent: [] }
+            assert pages_click(mut app, "Delete", width)
+            assert app.model.history.entries.is_empty()
+        }
+    }
+}
+
+test "pippo starts ready even if it was once set to start paused" {
+    provide { std.sys.MemFs } {
+        try { std.sys.Fs.make_dir_all("/paused")? } catch { std.sys.IoError { .. } => { assert false } }
+        try { Settings { listen_at_start: false }.save("/paused/settings.json")? } catch { std.sys.IoError { .. } => { assert false } }
+        assert UiModel.load("/paused", PAGES_NOW).listening
+    }
+}
+
+test "removing at a place keeps the others in order" {
+    let items: Vec<u64> = [10, 11, 12]
+    assert ui_remove_at(mut items, 1)
+    assert items == [10, 12]
+    assert !ui_remove_at(mut items, 2)
+    assert items == [10, 12]
+}

@@ -1,0 +1,85 @@
+namespace pippo
+
+priv const UI_TRY_SAMPLE: str = "Hello, new line, world"
+
+pub struct UiTried {
+    pub text: str
+    pub undo: bool
+}
+
+pub fn ui_try(m: UiModel) -> UiTried { ui_try_text(m, m.try_text) }
+
+priv fn ui_try_text(m: UiModel, said: str) -> UiTried {
+    let lists = OutputLists { vocabulary: Vocabulary.parse(m.vocabulary_text()), aliases: m.settings.custom_commands.clone(), snippets: ui_snippets(m.snippets) }
+    let heard = output_apply(m.settings.output, "en", lists, said)
+    UiTried { text: output_trim(heard.text), undo: !heard.amends.is_empty() }
+}
+
+pub fn ui_commands_page(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    if !m.settings.output.commands {
+        ui_commands_off(t, mut v)
+    }
+    ui_try_box(m, t, mut v)
+    ui_custom_commands(m, t, mut v)
+    ui_command_browser(m, t, mut v)
+    ui_command_switches(m, t, mut v)
+}
+
+priv fn ui_commands_off(t: UiTheme, mut v: ui.View<UiMsg>) {
+    ui_card(mut v, "off", t) { mut v =>
+        ui_row(mut v, "row", "Commands are off", "pippo types these words as you say them.", t.muted, t) { mut v =>
+            ui_primary_button(mut v, "on", "Turn on", t, .ToggleCommands)
+        }
+    }
+}
+
+priv fn ui_try_box(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    ui_card(mut v, "try", t) { mut v =>
+        v.col("body", ui.Box { pad: ui.Insets.xy(0.0, UI_M) }) { mut v =>
+            if t.narrow() {
+                v.col("stacked", ui.Box { gap: UI_M }) { mut v =>
+                    ui_try_said(m, mut v, t)
+                    ui_try_typed(mut v, m, t)
+                }
+            } else {
+                v.row("sides", ui.Box { gap: UI_M }) { mut v =>
+                    v.col("said", ui.Box {}) { mut v => ui_try_said(m, mut v, t) }
+                    v.col("arrow", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        ui_text(mut v, "sign", "→", .Hug, ui_result_font(), t.faint)
+                    }
+                    v.col("typed", ui.Box {}) { mut v => ui_try_typed(mut v, m, t) }
+                }
+            }
+        }
+    }
+}
+
+priv fn ui_try_said(m: UiModel, mut v: ui.View<UiMsg>, t: UiTheme) {
+    v.col("say", ui.Box { gap: UI_S }) { mut v =>
+        ui_text(mut v, "label", "Try it: type what you’d say", .Fill, ui_strong(), t.text)
+        ui_text_box(m, mut v, .Try, UI_TRY_SAMPLE, m.try_text, t)
+        ui_text(mut v, "note", "A comma is a short pause.", .Fill, ui_small(), t.faint)
+    }
+}
+
+priv fn ui_try_typed(mut v: ui.View<UiMsg>, m: UiModel, t: UiTheme) {
+    let example = m.try_text.trim().is_empty()
+    let tried = ui_try_text(m, if example { UI_TRY_SAMPLE } else { m.try_text })
+    let shown = if tried.undo { "Changes the last paste" } else if tried.text.is_empty() { "Types nothing" } else { ui_visible_breaks(tried.text) }
+    v.col("gets", ui.Box { gap: UI_S }) { mut v =>
+        ui_text(mut v, "label", "pippo types", .Fill, ui_strong(), t.text)
+        ui_text(mut v, "result", shown, .Fill, ui_result_font(), if example || tried.undo { t.muted } else { t.text })
+    }
+}
+
+priv fn ui_result_font() -> ui.Font { ui_font(15.0, UI_FACE_MEDIUM, 24.0) }
+
+priv fn ui_command_switches(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    ui_section(mut v, "options", "Options", UI_S, t) { mut v =>
+        ui_card(mut v, "switches", t) { mut v =>
+            ui_switch_row(mut v, "commands", "Commands", "Act on the words above instead of typing them.", m.settings.output.commands, t, .ToggleCommands)
+            ui_hline(mut v, "rule", t.line)
+            ui_switch_row(mut v, "numbers", "Numbers, emails and links", "Write them the usual way.", m.settings.output.numbers, t, .ToggleNumbers)
+        }
+    }
+}

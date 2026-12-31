@@ -65,6 +65,10 @@ priv fn host_levels(samples: [f32], events: std.sync.Channel<UiMsg>) {
     }
 }
 
+priv fn host_slot(slot: ShortcutSlot) -> u32 {
+    match slot { .Dictation => 0, .PasteLast => 1, .UndoLast => 2 }
+}
+
 priv fn host_desk(call: DeskCall, jobs: std.sync.Channel<AsrJob>, done: std.sync.Channel<AsrDone>, events: std.sync.Channel<UiMsg>) -> DeskReply needs { NativeHost } {
     match call {
         .Now => .Num(NativeHost.now_ms()),
@@ -83,7 +87,7 @@ priv fn host_desk(call: DeskCall, jobs: std.sync.Channel<AsrJob>, done: std.sync
         .KeyDown { vk } => .Flag(NativeHost.key_down(vk) != 0),
         .Bind { slot, shortcut } => {
             // A modifier alone still reaches the app.
-            NativeHost.bind(if slot == .Dictation { 0 } else { 1 }, if key_is_modifier(shortcut.vk) { 0 } else { shortcut.vk }, shortcut.modifier_bits())
+            NativeHost.bind(host_slot(slot), if key_is_modifier(shortcut.vk) { 0 } else { shortcut.vk }, shortcut.modifier_bits())
             .Unit
         },
         .TakeEscape { on } => {
@@ -100,6 +104,12 @@ priv fn host_desk(call: DeskCall, jobs: std.sync.Channel<AsrJob>, done: std.sync
         },
         .ModifiersHeld => .Flag(NativeHost.modifiers_held() != 0),
         .SendPaste => .Flag(NativeHost.send_paste() == 0),
+        .SendBackspaces { count } => match NativeHost.send_backspaces(count.to_u32()) {
+            0 => .Flag(true),
+            1 => .Flag(false),
+            _ => .Unit,
+        },
+        .Program { hwnd } => .Text(host_process(hwnd)),
         .Foreground => .Num(NativeHost.foreground()),
         .Window { hwnd } => .Window(host_window(hwnd)),
         .WindowElevated { hwnd } => .Flag(NativeHost.window_elevated(hwnd) != 0),
@@ -149,6 +159,10 @@ priv fn host_desk(call: DeskCall, jobs: std.sync.Channel<AsrJob>, done: std.sync
         },
         .FieldCaret { reach } => {
             NativeHost.field_caret(reach.to_u32())
+            .Unit
+        },
+        .FieldAfter { reach } => {
+            NativeHost.field_after(reach.to_u32())
             .Unit
         },
         .FieldDrop => {

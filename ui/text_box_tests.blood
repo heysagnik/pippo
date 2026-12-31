@@ -1,0 +1,138 @@
+namespace pippo
+
+priv struct UiBoxApp {
+    model: UiModel
+    sent: Vec<UiMsg>
+}
+
+priv fn box_draw(app: UiBoxApp, mut v: ui.View<UiMsg>) { ui_draw(.Main, app.model, mut v, BOX_NOW) }
+
+priv fn box_on(mut app: UiBoxApp, move msg: UiMsg, move cmds: ui.Cmds<UiMsg>) -> ui.Cmds<UiMsg> {
+    app.sent.push(move msg)
+    cmds
+}
+
+priv const BOX_NOW: u64 = 1800000000000
+
+priv fn box_app(page: UiPage) -> UiBoxApp needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all("/box/models")? } catch { std.sys.IoError { .. } => { assert false } }
+    try { if std.sys.Fs.exists("/box/snippets.json")? { std.sys.Fs.remove("/box/snippets.json")? } } catch { std.sys.IoError { .. } => { assert false } }
+    let m = UiModel.load("/box", BOX_NOW)
+    m.page = page
+    m.setup = .None
+    UiBoxApp { model: move m, sent: [] }
+}
+
+priv fn box_settle(mut app: UiBoxApp) needs { std.sys.Fs } {
+    let sent = std.mem.replace(mut app.sent, [])
+    for msg in move sent {
+        let _ = app.model.update(move msg, BOX_NOW)
+    }
+}
+
+priv fn box_send(mut w: ui.Scene<UiMsg>, mut app: UiBoxApp, input: ui.Input) needs { std.sys.Fs } {
+    w.input_with(mut app, input, box_draw, box_on)
+    box_settle(mut app)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, box_draw)
+}
+
+priv fn box_key(mut w: ui.Scene<UiMsg>, mut app: UiBoxApp, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs } {
+    box_send(mut w, mut app, .Key { key, mods })
+}
+
+priv fn box_type(mut w: ui.Scene<UiMsg>, mut app: UiBoxApp, text: str) needs { std.sys.Fs } {
+    box_send(mut w, mut app, .Commit { text: text.clone() })
+}
+
+priv fn box_click(mut w: ui.Scene<UiMsg>, mut app: UiBoxApp, label: str) needs { std.sys.Fs } {
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, box_draw)
+    let at: Option<ui.Rect> = .None
+    for node in w.a11y.update.nodes {
+        if at is .None && w.a11y.speak(node.id).starts_with(label) {
+            at = w.rect_of(node.id)
+        }
+    }
+    let .Some(rect) = at else {
+        assert false
+        return
+    }
+    let x = rect.x + rect.w - 4.0
+    let y = rect.y + 12.0
+    box_send(mut w, mut app, .Down { x, y })
+    box_send(mut w, mut app, .Up { x, y })
+}
+
+test "a new line can be typed, pasted and deleted in the try box" {
+    provide { std.sys.MemFs } {
+        let app = box_app(.Commands)
+        let w = ui.Scene.open<UiMsg>(4096, UI_WINDOW_W, 4000.0)
+        box_click(mut w, mut app, "Hello, new line, world")
+        box_type(mut w, mut app, "a")
+        box_key(mut w, mut app, .Enter, ui.Mods {})
+        box_type(mut w, mut app, "b")
+        assert app.model.try_text == "a\nb"
+        box_key(mut w, mut app, .Char { ch: 'v' }, ui.Mods { cmd: true })
+        assert app.model.pasting == .Some(.Try)
+        let _ = app.model.paste_into_box("c\r\n\r\nd")
+        assert app.model.try_text == "a\nbc\n\nd"
+        box_key(mut w, mut app, .Backspace, ui.Mods {})
+        box_key(mut w, mut app, .Backspace, ui.Mods {})
+        box_key(mut w, mut app, .Backspace, ui.Mods {})
+        assert app.model.try_text == "a\nbc"
+        box_key(mut w, mut app, .Up, ui.Mods {})
+        box_type(mut w, mut app, "x")
+        assert app.model.try_text == "ax\nbc"
+        box_key(mut w, mut app, .Char { ch: 'a' }, ui.Mods { cmd: true })
+        box_type(mut w, mut app, "new")
+        assert app.model.try_text == "new"
+        box_key(mut w, mut app, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert app.model.try_text == "ax\nbc"
+    }
+}
+
+test "snippet text keeps its lines and is saved" {
+    provide { std.sys.MemFs } {
+        let app = box_app(.Snippets)
+        app.model.snippets.items.push(Snippet { phrase: "sign off", text: "Best,\nSam" })
+        let w = ui.Scene.open<UiMsg>(4096, UI_WINDOW_W, 4000.0)
+        box_click(mut w, mut app, "Best,")
+        box_key(mut w, mut app, .End, ui.Mods { cmd: true })
+        box_key(mut w, mut app, .Enter, ui.Mods {})
+        box_type(mut w, mut app, "Manager")
+        assert app.model.snippets.items[0].text == "Best,\nSam\nManager"
+        assert Snippets.load("/box/snippets.json").items[0].text == "Best,\nSam\nManager"
+    }
+}
+
+test "copy and cut take the selection" {
+    provide { std.sys.MemFs } {
+        let app = box_app(.Commands)
+        let _ = app.model.type_text(.Try, "one\ntwo")
+        let _ = app.model.edit_box(.Try, .Key { key: .SelectAll })
+        let copied = app.model.edit_box(.Try, .Key { key: .Cut })
+        assert copied is .Copy(_)
+        assert app.model.try_text.is_empty()
+        assert app.model.edit_box(.Try, .Key { key: .Copy }) is .None
+    }
+}
+
+test "a long line wraps and the box grows with it" {
+    provide { std.sys.MemFs } {
+        let app = box_app(.Commands)
+        let w = ui.Scene.open<UiMsg>(4096, UI_WINDOW_MIN_W, 4000.0)
+        box_click(mut w, mut app, "Hello, new line, world")
+        let _ = app.model.type_text(.Try, "several words that go on ".repeat(20))
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(app, mut shell, ui.OutlineText {}, box_draw)
+        for node in w.a11y.update.nodes {
+            if w.rect_of(node.id) is .Some(rect) {
+                assert rect.x + rect.w <= UI_WINDOW_MIN_W + 0.5
+            }
+            if w.a11y.speak(node.id).starts_with("several words") {
+                assert w.rect_of(node.id) is .Some(rect) && rect.h > 100.0
+            }
+        }
+    }
+}

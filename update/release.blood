@@ -3,7 +3,7 @@ namespace pippo
 // What a GitHub release says, and whether it is worth installing.
 
 /// The version of this build; the same as in package.blood.
-pub const APP_VERSION: str = "0.1.1"
+pub const APP_VERSION: str = "0.1.2"
 
 /// Not GitHub's API, which refuses an address after 60 requests an hour: this
 /// page redirects to the latest release's, whose address ends in its tag.

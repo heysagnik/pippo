@@ -25,6 +25,7 @@ uint32_t pippo_host_dpi(void); // of pippo's window; 0 while there is none
 // The program's icon, `side` pixels square, as straight-alpha RGBA; 1 on success.
 uint32_t pippo_host_icon(uint32_t side, uint8_t *rgba, size_t cap);
 uint32_t pippo_host_dark_mode(void);      // 1 if Windows is set to dark apps
+int32_t  pippo_host_utc_offset_minutes(void);
 uint32_t pippo_host_take_theme(void);     // 1 once after Windows' colours changed
 uint32_t pippo_host_still(void);          // 1 if Windows is set to show no animations
 uint32_t pippo_host_work_height(void);    // points a window's content may be tall on the main screen
@@ -32,6 +33,7 @@ void     pippo_host_alert(const uint8_t *utf8, size_t len); // error message box
 uint32_t pippo_host_open(const uint8_t *utf8, size_t len); // opens an address or folder; 1 if Windows did
 // Folder of the running exe as UTF-8, no trailing slash; returns bytes written.
 size_t   pippo_host_exe_dir(uint8_t *out, size_t cap);
+uint32_t pippo_host_font_extract(const char *folder);
 uint64_t pippo_host_now_ms(void);
 void     pippo_host_trim(void); // gives memory that is not in use back to Windows
 
@@ -43,7 +45,7 @@ uint32_t pippo_host_other_presses(void);    // the same, without the left button
 // so an app menu or Start does not open. vk 0 disarms. A fresh press disarms.
 void     pippo_host_arm_mask(uint32_t vk);
 uint32_t pippo_host_key_down(uint32_t vk);
-// Shortcut slot 0 or 1: the key to keep from the focused app while exactly these
+// Shortcut slot 0, 1 or 2: the key to keep from the focused app while exactly these
 // modifiers are down: 1 Ctrl, 2 Alt, 4 Shift, 8 Win. With vk 0 the modifiers are
 // the shortcut: they reach the app, but open no menu and switch no layout.
 void     pippo_host_bind(uint32_t slot, uint32_t vk, uint32_t modifiers);
@@ -51,6 +53,7 @@ void     pippo_host_take_escape(uint32_t on); // keep Escape from the focused ap
 void     pippo_host_capture(uint32_t on);     // keep every key from the focused app
 uint32_t pippo_host_modifiers_held(void);    // Shift, Alt or Win
 int32_t  pippo_host_send_paste(void);        // 0 sent, 1 refused or partial
+int32_t  pippo_host_send_backspaces(uint32_t count);
 
 // Foreground window. Text is UTF-8, truncated to cap; returns bytes written.
 uint64_t pippo_host_foreground(void);
@@ -103,6 +106,8 @@ uint32_t pippo_host_login_get(void); // whether pippo opens at login
 uint32_t pippo_host_login_set(uint32_t on); // 1 if saved
 uint32_t pippo_host_at_login(void);  // 1 if Windows opened pippo at login
 void     pippo_host_show_listening(uint32_t on); // the tray's menu and tooltip
+void     pippo_host_notice(const uint8_t *utf8, size_t len);
+uint32_t pippo_host_take_unlearn(void);
 uint32_t pippo_host_take_listen(void); // 1 once after the tray's Pause or Start listening
 
 // The microphones, one a line: id, tab, 1 if Bluetooth, tab, name. UTF-8;
@@ -132,6 +137,7 @@ size_t   pippo_host_mic_read(float *out, size_t cap, uint64_t *end_ms);
 #define PIPPO_FIELD_GONE 4     // a password, another control, or unknown
 void     pippo_host_field_look(uint64_t hwnd);  // the control with the focus in this window
 void     pippo_host_field_caret(uint32_t reach); // its selection, and that much around it
+void     pippo_host_field_after(uint32_t reach);
 void     pippo_host_field_drop(void);           // forgets it
 // UTF-8, handed out once: the text before the selection, the selection, then the rest.
 uint32_t pippo_host_field_take(uint8_t *out, size_t cap, size_t *before, size_t *selected);
@@ -145,5 +151,30 @@ typedef struct TinylidModel PippoLid;
 PippoLid *pippo_lid_load(const uint8_t *model, size_t len, const uint8_t *vad, size_t vad_len); // NULL if unusable
 void     pippo_lid_free(PippoLid *m);
 float    pippo_lid_hear(const PippoLid *m, const char *langs, const float *audio, size_t n, float *out, size_t cap);
+
+uint32_t pippo_host_take_double_click(int32_t *x, int32_t *y);
+void     pippo_host_select_all(void);
+
+void     pippo_host_apps_scan(void);
+uint32_t pippo_host_apps_done(void);
+uint32_t pippo_host_apps_count(void);
+size_t   pippo_host_apps_line(uint32_t at, uint8_t *out, size_t cap);
+uint32_t pippo_host_apps_icon(uint32_t at, uint32_t side, uint8_t *rgba, size_t cap);
+
+uint32_t pippo_host_file_sha256(const char *path, uint8_t *out, size_t cap);
+uint32_t pippo_host_unpack(const char *archive, const char *folder);
+uint32_t pippo_host_server_start(uint32_t slot, const char *program, const char *arguments);
+void     pippo_host_server_stop(uint32_t slot);
+uint32_t pippo_host_server_alive(uint32_t slot);
+size_t   pippo_host_server_request(uint32_t slot, const char *path, const char *content_type, const uint8_t *body,
+                                   size_t len, uint8_t *out, size_t cap, uint32_t timeout_ms);
+
+uint32_t pippo_host_gpu(void);
+uint32_t pippo_host_worker_serve(void);
+uint32_t pippo_host_worker_start(const char *runtime, const char *model, uint32_t gpu, uint32_t threads);
+uint32_t pippo_host_worker_ready(void);
+uint32_t pippo_host_worker_alive(void);
+void     pippo_host_worker_stop(void);
+size_t   pippo_host_worker_hear(const float *audio, size_t samples, uint8_t *out, size_t cap, uint32_t timeout_ms);
 
 #endif

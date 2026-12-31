@@ -28,12 +28,11 @@ pub struct SpeechModel {
     pub installed: bool
 }
 
-/// A file to download into the models folder.
 pub struct SpeechFile {
     pub name: str
-    /// Size and SHA-256 of the gzipped download.
     pub bytes: u64
     pub sha256: str
+    pub url: str = ""
 }
 
 /// The voice detector, which every model needs.

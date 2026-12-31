@@ -94,7 +94,7 @@ priv fn dictation_hotkey(mut d: Dictation, action: HotkeyAction, at: u64, mut ou
     // A late tick must not let this key event overtake a deadline already passed.
     dictation_clock(mut d, at, mut out)
     match action {
-        .None | .PasteLast => {},
+        .None | .PasteLast | .UndoLast => {},
         .Start => {
             if d.phase == .Idle {
                 dictation_press(mut d, at, mut out)
@@ -215,14 +215,16 @@ priv fn dictation_done(mut d: Dictation, job: u64, move heard: Heard, mut out: V
     for q in mut d.queue {
         if q.job == job && !q.done {
             q.done = true
-            q.heard = Heard { text: heard.text.trim().clone(), language: heard.language.clone(), clip: heard.clip.clone() }
+            q.heard = Heard { text: if heard.verbatim { heard.text.clone() } else { output_trim(heard.text) }, language: heard.language.clone(), clip: heard.clip.clone(), verbatim: heard.verbatim, amends: heard.amends.clone() }
         }
     }
     // Deliver from the front only, so pastes keep submission order.
     while dictation_front_done(d) {
         let item = (try d.queue.remove(0)).ok()
         if item is .Some(q) {
-            if !q.heard.text.is_empty() {
+            if !q.heard.amends.is_empty() && !q.copy_only {
+                out.push(.Paste { heard: q.heard.clone() })
+            } else if !q.heard.text.is_empty() {
                 if q.copy_only {
                     out.push(.CopyOnly { heard: q.heard.clone() })
                 } else {

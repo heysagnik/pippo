@@ -1,0 +1,174 @@
+namespace pippo
+
+priv const GUARD_WORDS: str = " a an the this that these those my your his her its our their no another any some each every one two big small huge little giant missing extra final single double same new old first second last next whole bold red open closing to complete dead of word oxford serial inverted trailing "
+priv const COMMA_TERMS: str = " separated delimited splice key "
+priv const CAPS_SMALL_TALK: str = " and or is are was were in on the a an with for of to "
+priv const OPENER_GUARD_WORDS: str = " of is was are were will would can could should may might must has have had and or in on to for at with from that which explains describes shows says starts begins "
+priv const TITLE_GUARD_WORDS: str = " at in on from to for with by "
+priv const TITLE_NAME_WORDS: str = " of cinema "
+priv const PREFIX_TERMS: str = " is was are in on of for key symbol button character "
+
+priv fn command_set_off_before(chars: Vec<std.text.Char>, at: u64) -> bool {
+    let start = command_space_start(chars, at)
+    start == 0 || chars[start - 1] == '\n' || command_is_mark(chars[start - 1])
+}
+
+priv fn command_set_off_after(chars: Vec<std.text.Char>, at: u64) -> bool {
+    let end = command_space_end(chars, at)
+    end == chars.len() || chars[end] == '\n' || command_is_mark(chars[end])
+}
+
+priv fn command_follows_own(chars: Vec<std.text.Char>, at: u64, written: str) -> bool {
+    let start = command_space_start(chars, at)
+    if start == 0 {
+        return false
+    }
+    let last = ""
+    std.text.push_char(mut last, chars[start - 1])
+    last == written
+}
+
+priv fn command_padded_word(chars: Vec<std.text.Char>, from: u64, to: u64) -> str {
+    let word = " "
+    for i in from..to {
+        std.text.push_char(mut word, std.text.lower_char(chars[i]))
+    }
+    word.push(" ")
+    word
+}
+
+priv fn command_word_before(chars: Vec<std.text.Char>, at: u64) -> str {
+    let end = command_space_start(chars, at)
+    let start = end
+    while start > 0 && command_holds_word(chars[start - 1]) {
+        start -= 1
+    }
+    command_padded_word(chars, start, end)
+}
+
+priv fn command_word_after(chars: Vec<std.text.Char>, at: u64) -> str {
+    let start = command_skip(chars, at, false)
+    let end = start
+    while end < chars.len() && command_holds_word(chars[end]) {
+        end += 1
+    }
+    command_padded_word(chars, start, end)
+}
+
+priv fn command_is_guarded(chars: Vec<std.text.Char>, at: u64) -> bool {
+    let word = command_word_before(chars, at)
+    GUARD_WORDS.contains(word) || word.ends_with("'s ") || word.ends_with("’s ")
+}
+
+priv fn command_triggers_caps(chars: Vec<std.text.Char>, found: FoundCommand) -> bool {
+    let next = command_word_after(chars, found.to)
+    command_set_off_before(chars, found.from) && next != "  " && !CAPS_SMALL_TALK.contains(next)
+}
+
+priv fn command_triggers_punctuation(chars: Vec<std.text.Char>, found: FoundCommand, written: str) -> bool {
+    let before = command_set_off_before(chars, found.from)
+    if (before && command_set_off_after(chars, found.to)) || command_only_marks(chars, found.to, chars.len()) {
+        return before || !command_is_guarded(chars, found.from)
+    }
+    if (written == ":" || written == ";") && command_follows_own(chars, found.from, written) {
+        return true
+    }
+    written == "," && command_word_before(chars, found.from) != "  " && !command_is_guarded(chars, found.from) && !COMMA_TERMS.contains(command_word_after(chars, found.to))
+}
+
+priv fn command_is_between_commas(chars: Vec<std.text.Char>, found: FoundCommand) -> bool {
+    let start = command_space_start(chars, found.from)
+    let end = command_space_end(chars, found.to)
+    start > 0 && chars[start - 1] == ',' && end < chars.len() && chars[end] == ','
+}
+
+priv fn command_is_set_off(chars: Vec<std.text.Char>, found: FoundCommand) -> bool {
+    command_set_off_before(chars, found.from) && command_set_off_after(chars, found.to)
+}
+
+priv fn command_is_title_cased(chars: Vec<std.text.Char>, found: FoundCommand) -> bool {
+    let words: u64 = 0
+    for i in found.from..found.to {
+        if i == found.from || proc_is_space(chars[i - 1]) || chars[i - 1] == '-' {
+            if std.text.lower_char(chars[i]) == chars[i] {
+                return false
+            }
+            words += 1
+        }
+    }
+    words > 1
+}
+
+priv fn command_is_mid_sentence(chars: Vec<std.text.Char>, at: u64) -> bool {
+    let start = command_space_start(chars, at)
+    start > 0 && chars[start - 1] != '\n' && !command_is_sentence_end(chars[start - 1])
+}
+
+priv fn command_triggers_titled(chars: Vec<std.text.Char>, found: FoundCommand) -> bool {
+    command_is_title_cased(chars, found) && command_is_mid_sentence(chars, found.from) && !command_is_guarded(chars, found.from) && !TITLE_GUARD_WORDS.contains(command_word_before(chars, found.from)) && !TITLE_NAME_WORDS.contains(command_word_after(chars, found.to))
+}
+
+priv fn command_opens_sentence(chars: Vec<std.text.Char>, found: FoundCommand) -> bool {
+    let next = command_word_after(chars, found.to)
+    !command_is_mid_sentence(chars, found.from) && std.text.lower_char(chars[found.from]) != chars[found.from] && next != "  " && !OPENER_GUARD_WORDS.contains(next)
+}
+
+priv fn command_triggers_break(chars: Vec<std.text.Char>, found: FoundCommand) -> bool {
+    command_is_set_off(chars, found) || command_triggers_titled(chars, found) || command_opens_sentence(chars, found)
+}
+
+priv fn command_is_said_again(chars: Vec<std.text.Char>, found: FoundCommand, phrase: str) -> bool {
+    for at in 0u64..chars.len() {
+        if at != found.from && command_set_off_before(chars, at) && command_phrase_end(chars, at, phrase) != 0 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn command_triggers_bullet(chars: Vec<std.text.Char>, found: FoundCommand, phrase: str) -> bool {
+    command_is_set_off(chars, found) || command_triggers_titled(chars, found) || (phrase != "new bullet" && command_opens_sentence(chars, found)) || (command_set_off_before(chars, found.from) && command_is_said_again(chars, found, phrase))
+}
+
+priv fn command_triggers_prefix(chars: Vec<std.text.Char>, found: FoundCommand, phrase: str) -> bool {
+    if command_is_set_off(chars, found) {
+        return true
+    }
+    let next = command_word_after(chars, found.to)
+    phrase == "hashtag sign" && !command_is_guarded(chars, found.from) && next != "  " && !PREFIX_TERMS.contains(next)
+}
+
+priv fn command_triggers_suffix(chars: Vec<std.text.Char>, found: FoundCommand) -> bool {
+    if chars[found.from] != '%' {
+        return command_is_set_off(chars, found)
+    }
+    let number = found.from
+    while number > 0 && (command_is_word(chars[number - 1]) || chars[number - 1] == '.') {
+        number -= 1
+    }
+    number < found.from && command_set_off_after(chars, found.to) && !command_is_guarded(chars, number)
+}
+
+priv fn command_has_hyphen(chars: Vec<std.text.Char>, found: FoundCommand) -> bool {
+    for i in found.from..found.to {
+        if chars[i] == '-' {
+            return true
+        }
+    }
+    false
+}
+
+pub fn command_triggers(chars: Vec<std.text.Char>, found: FoundCommand, entry: CommandPhrase) -> bool {
+    match entry.kind {
+        CommandKind.Close => true,
+        CommandKind.Open => !command_is_guarded(chars, found.from),
+        CommandKind.AllCaps => !command_has_hyphen(chars, found) && command_triggers_caps(chars, found),
+        CommandKind.Punctuation => command_triggers_punctuation(chars, found, entry.written),
+        CommandKind.NoSpace => command_is_between_commas(chars, found),
+        CommandKind.NewLine | CommandKind.NewParagraph => command_triggers_break(chars, found),
+        CommandKind.Bullet => command_triggers_bullet(chars, found, entry.phrase),
+        CommandKind.Prefix => command_triggers_prefix(chars, found, entry.phrase),
+        CommandKind.Suffix => command_triggers_suffix(chars, found),
+        _ => command_is_set_off(chars, found),
+    }
+}

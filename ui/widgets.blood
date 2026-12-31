@@ -1,0 +1,30 @@
+namespace pippo
+
+pub fn ui_section(mut v: ui.View<UiMsg>, key: str, label: str, gap: f32, t: UiTheme, body: |mut ui.View<UiMsg>| -> ()) {
+    v.col(key, ui.Box { gap }) { mut v =>
+        ui_text(mut v, "label", label, .Fill, ui_strong(), t.text)
+        body(mut v)
+    }
+}
+
+pub fn ui_inline_row(mut v: ui.View<UiMsg>, key: str, body: |mut ui.View<UiMsg>| -> ()) {
+    v.row(key, ui.Box { gap: UI_S, align: .Center }) { mut v => body(mut v) }
+}
+
+pub fn ui_named_row(mut v: ui.View<UiMsg>, key: str, name: str, ink: ui.Color, t: UiTheme, control: |mut ui.View<UiMsg>| -> ()) {
+    ui_inline_row(mut v, key) { mut v =>
+        ui_text(mut v, "name", name, .Fill, ui_body(), ink)
+        control(mut v)
+    }
+}
+
+pub fn ui_field(mut v: ui.View<UiMsg>, key: str, hint: str, value: str, t: UiTheme, send: |move str| -> UiMsg) {
+    v.col(key, ui.Box {}) { mut v =>
+        let spec = ui_input(mut v, value, UI_M, t)
+        v.field("input", hint, value, spec, send)
+    }
+}
+
+pub fn ui_left_button(mut v: ui.View<UiMsg>, row_key: str, key: str, label: str, t: UiTheme, move msg: UiMsg) {
+    v.row(row_key, ui.Box {}) { mut v => ui_button(mut v, key, label, t, t.text, move msg) }
+}

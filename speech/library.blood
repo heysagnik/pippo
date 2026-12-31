@@ -1,0 +1,178 @@
+namespace pippo
+
+pub struct LocalModel {
+    pub id: str
+    pub name: str
+    pub licence: str
+    pub file: str
+    pub url: str
+    pub bytes: u64
+    pub sha256: str
+    pub more: Vec<SpeechFile> = []
+}
+
+pub struct SpeechEngine {
+    pub id: Engine
+    pub model: LocalModel
+    pub runtime: Runtime
+    pub languages: Vec<SpeechLanguage>
+}
+
+pub struct Runtime {
+    pub folder: str
+    pub program: str
+    pub archive: SpeechFile
+}
+
+priv const COHERE_SOURCE: str = "https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF/resolve/b136349f147af4160b079e667e00601eda37a4a8"
+priv const PARAKEET_SOURCE: str = "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/a1539be1b849ea7463b88343e5277b373d0c4ea9"
+priv const POLISH_SOURCE: str = "https://huggingface.co/Muesli-HQ"
+priv fn library_model(id: str, name: str, licence: str, url: str, file: str, bytes: u64, sha256: str) -> LocalModel {
+    LocalModel { id: id.clone(), name: name.clone(), licence: licence.clone(), url: url.clone(), file: file.clone(), bytes, sha256: sha256.clone() }
+}
+
+priv fn library_languages(entries: str) -> Vec<SpeechLanguage> {
+    let known: Vec<SpeechLanguage> = []
+    for entry in entries.split("|") {
+        let pair = entry.split("=")
+        known.push(SpeechLanguage { code: pair[0].clone(), name: pair[1].clone() })
+    }
+    known
+}
+
+priv fn library_cohere() -> SpeechEngine {
+    let file = "cohere-transcribe-2.0-nano-Q8_0.gguf"
+    let model = library_model("cohere", "Cohere Transcribe 2 Nano", "Apache 2.0", "$COHERE_SOURCE/$file", file, 89564544, "f74c2d3aad7fd4d21a35d4f073c52f773174f23f08e45714310defbc5ca711b7")
+    let projector = "mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf"
+    model.more.push(SpeechFile { name: projector.clone(), bytes: 383457888, sha256: "8d63b09ac86cea21f190e35a3e7dabd0a1357499590fa9c7984c6e72c51ef90c", url: "$COHERE_SOURCE/$projector" })
+    SpeechEngine {
+        id: .Cohere,
+        model,
+        runtime: cohere_runtime(),
+        languages: library_languages("en=English|ar=Arabic|zh=Chinese|nl=Dutch|fr=French|de=German|el=Greek|it=Italian|ja=Japanese|ko=Korean|pl=Polish|pt=Portuguese|es=Spanish|vi=Vietnamese"),
+    }
+}
+
+priv fn library_parakeet() -> SpeechEngine {
+    let file = "parakeet-ultra-Q4_K_M.gguf"
+    SpeechEngine {
+        id: .Parakeet,
+        model: library_model("parakeet", "Parakeet Ultra", "CC BY 4.0", "$PARAKEET_SOURCE/$file", file, 486280096, "c69b7a5f9071a7afd8a1818ef7ae542c386c4b01ed0cac380c19a99947646bf9"),
+        runtime: parakeet_runtime(),
+        languages: library_languages("en=English|bg=Bulgarian|hr=Croatian|cs=Czech|da=Danish|nl=Dutch|et=Estonian|fi=Finnish|fr=French|de=German|el=Greek|hu=Hungarian|it=Italian|lv=Latvian|lt=Lithuanian|mt=Maltese|pl=Polish|pt=Portuguese|ro=Romanian|ru=Russian|sk=Slovak|sl=Slovenian|es=Spanish|sv=Swedish|uk=Ukrainian"),
+    }
+}
+
+pub fn speech_engines() -> Vec<SpeechEngine> { [library_cohere(), library_parakeet()] }
+
+pub fn speech_engine(id: Engine) -> Option<SpeechEngine> {
+    for engine in speech_engines() {
+        if engine.id == id {
+            return .Some(engine.clone())
+        }
+    }
+    .None
+}
+
+pub fn SpeechEngine.speaks(e: SpeechEngine, code: str) -> bool { e.language_name(speech_base(code)) is .Some(_) }
+
+pub fn SpeechEngine.language_name(e: SpeechEngine, code: str) -> Option<str> {
+    for language in e.languages {
+        if language.code == code {
+            return .Some(language.name.clone())
+        }
+    }
+    .None
+}
+pub fn polish_models() -> Vec<LocalModel> {
+    [
+        library_model("small", "Qwen 0.8B cleanup", "Apache 2.0", "$POLISH_SOURCE/qwen35-0.8b-muesli-cleanup-v12-gguf/resolve/0e6b7446a64b170881bfe1af4b3ba892d18ecf3a/qwen35-0.8b-muesli-v12-Q4_K_M.gguf", "qwen35-0.8b-muesli-v12-Q4_K_M.gguf", 529296832, "3e3eabc91542e66f672230b7361917f5fa3a1e06ace61e8157c7a34d121abf8a"),
+        library_model("large", "Qwen 2B cleanup", "Apache 2.0", "$POLISH_SOURCE/qwen35-2b-muesli-cleanup-v12-gguf/resolve/e35af097be4f17d3673515fb321ce19aa300faf6/qwen35-2b-muesli-v12-Q4_K_M.gguf", "qwen35-2b-muesli-v12-Q4_K_M.gguf", 1274396096, "2d59d2118170e0170fa294d71eba0a701c4f26063f284f68a8bed880322c4143"),
+    ]
+}
+
+pub fn cohere_runtime() -> Runtime {
+    Runtime {
+        folder: "llama-b13638-vulkan",
+        program: "llama-server.exe",
+        archive: SpeechFile { name: "llama-b13638-vulkan.zip", bytes: 31158109, sha256: "3fcf65cb3fcf67e4d8f5aef195891af0b5f789bd2da34deddda16f36cd773b05", url: "https://github.com/ggml-org/llama.cpp/releases/download/b13638/llama-b13638-bin-win-vulkan-x64.zip" },
+    }
+}
+
+pub fn parakeet_runtime() -> Runtime {
+    Runtime {
+        folder: "transcribe-0.6.0",
+        program: "transcribe-native-windows-x86_64-cpu-vulkan/transcribe.dll",
+        archive: SpeechFile { name: "transcribe-0.6.0.tar.gz", bytes: 18044508, sha256: "d30604227513b5b6545544940806379b5d4e2349efd47265d4db6611cdab453f", url: "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/transcribe-native-0.6.0-windows-x86_64-cpu-vulkan.tar.gz" },
+    }
+}
+pub fn polish_runtime() -> Runtime {
+    Runtime {
+        folder: "llama-b13638",
+        program: "llama-server.exe",
+        archive: SpeechFile { name: "llama-b13638.zip", bytes: 27764963, sha256: "a95433848762a7c73f20f34df741c4b537e4b4b64b7807c09fd927f0ff731079", url: "https://github.com/ggml-org/llama.cpp/releases/download/b13638/llama-b13638-bin-win-cpu-x64.zip" },
+    }
+}
+
+pub fn library_find(models: Vec<LocalModel>, id: str) -> LocalModel {
+    for model in models {
+        if model.id == id {
+            return model.clone()
+        }
+    }
+    models[0].clone()
+}
+
+pub fn LocalModel.download(m: LocalModel) -> SpeechFile {
+    SpeechFile { name: m.file.clone(), bytes: m.bytes, sha256: m.sha256.clone(), url: m.url.clone() }
+}
+
+pub fn LocalModel.size(m: LocalModel) -> str { library_size(m.bytes) }
+
+pub fn library_size(bytes: u64) -> str {
+    if bytes >= 1000000000 {
+        let tenths = (bytes + 50000000) / 100000000
+        return "${tenths / 10}.${tenths % 10} GB"
+    }
+    "${(bytes + 500000) / 1000000} MB"
+}
+
+pub fn runtime_program(folder: str, runtime: Runtime) -> str { speech_file_path(folder, "${runtime.folder}/${runtime.program}") }
+
+pub fn library_has(folder: str, name: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(speech_file_path(folder, name)) ?? false
+}
+
+pub fn runtime_has(folder: str, runtime: Runtime) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(runtime_program(folder, runtime)) ?? false
+}
+
+pub fn LocalModel.downloads(m: LocalModel) -> Vec<SpeechFile> {
+    let files: Vec<SpeechFile> = [m.download()]
+    for file in m.more {
+        files.push(file.clone())
+    }
+    files
+}
+
+pub fn library_installed(folder: str, model: LocalModel) -> bool needs { std.sys.Fs } {
+    for file in model.downloads() {
+        if !library_has(folder, file.name) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn library_missing(folder: str, model: LocalModel, runtime: Runtime) -> Vec<SpeechFile> needs { std.sys.Fs } {
+    let files: Vec<SpeechFile> = []
+    if !runtime_has(folder, runtime) {
+        files.push(runtime.archive.clone())
+    }
+    for file in model.downloads() {
+        if !library_has(folder, file.name) {
+            files.push(file.clone())
+        }
+    }
+    files
+}

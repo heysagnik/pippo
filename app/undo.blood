@@ -1,0 +1,107 @@
+namespace pippo
+
+priv struct Pasted {
+    chars: Vec<std.text.Char>
+    last: Option<u64>
+    hwnd: u64
+    revision: u64
+}
+
+priv const APP_UNDO_MAX: u64 = 5000
+priv const APP_TRAIL_MAX: u64 = 20000
+
+priv fn app_remember_paste(io: DeskCall -> DeskReply, mut app: App) {
+    let hwnd = app_num(io, .Foreground)
+    let chars: Vec<std.text.Char> = []
+    if std.mem.replace(mut app.undoable, .None) is .Some(before) && before.hwnd == hwnd && before.revision == app.paste_revision && before.chars.len() < APP_TRAIL_MAX {
+        chars = before.chars.clone()
+    }
+    let last = chars.len()
+    for c in app.joined.chars() {
+        chars.push(c)
+    }
+    app.undoable = .Some(Pasted { chars, last: .Some(last), hwnd, revision: app.paste_revision })
+}
+
+priv fn app_undo(io: DeskCall -> DeskReply, mut app: App, since_ms: u64, now: u64) {
+    let .Some(last) = std.mem.replace(mut app.undoable, .None) else {
+        app_amended(mut app)
+        return
+    }
+    if !app_can_undo(io, app, last) {
+        app.stage = .Free
+        return
+    }
+    let .Some(plan) = amend_plan(last.chars, last.last, app.current.amends[0]) else {
+        app.undoable = .Some(move last)
+        app_amended(mut app)
+        return
+    }
+    if plan.units > APP_UNDO_MAX || app_flag(io, .ModifiersHeld) {
+        app.undoable = .Some(move last)
+        if plan.units > APP_UNDO_MAX || now.saturating_sub(since_ms) >= PASTE_MODIFIER_LIMIT_MS {
+            app.stage = .Free
+        }
+        return
+    }
+    match io(.SendBackspaces { count: plan.units }) {
+        .Flag(sent) => {
+            if !sent {
+                app.undoable = .Some(move last)
+                if now.saturating_sub(since_ms) >= PASTE_MODIFIER_LIMIT_MS {
+                    app.stage = .Free
+                }
+                return
+            }
+        },
+        _ => {
+            app.continuation.clear()
+            app.stage = .Free
+            return
+        },
+    }
+    app_forget(io, mut app)
+    app_after_amend(mut app, move last, plan)
+}
+
+priv fn app_after_amend(mut app: App, move last: Pasted, plan: Amendment) {
+    let retype = plan.typed.clone()
+    let before = last
+    let start: Option<u64> = .None
+    if before.last is .Some(at) && at < plan.kept.len() {
+        start = .Some(at)
+    }
+    if plan.kept.is_empty() || !retype.is_empty() {
+        app.continuation.clear()
+    } else {
+        app.continuation.record(before.revision, command_text_string(plan.kept))
+    }
+    app.undoable = .Some(Pasted { chars: plan.kept.clone(), last: start, hwnd: before.hwnd, revision: before.revision })
+    app_amended(mut app)
+    if !retype.is_empty() {
+        let heard = Heard { text: retype.clone(), language: app.current.language.clone(), verbatim: true }
+        app_queue_first(mut app, move heard)
+    }
+}
+
+priv fn app_queue_first(mut app: App, move heard: Heard) {
+    let _ = (try app.pastes.insert(0, PasteItem { heard, copy_only: false, again: true })).ok()
+}
+
+priv fn app_amended(mut app: App) {
+    app.stage = .Free
+    if app.current.amends.len() < 2 {
+        return
+    }
+    let rest: Vec<Amend> = []
+    for i in 1u64..app.current.amends.len() {
+        rest.push(app.current.amends[i])
+    }
+    app_queue_first(mut app, Heard { text: "", amends: rest })
+}
+
+priv fn app_can_undo(io: DeskCall -> DeskReply, app: App, last: Pasted) -> bool {
+    let hwnd = app_num(io, .Foreground)
+    let window = app_window(io, hwnd)
+    last.hwnd == hwnd && last.revision == app.activity && !window.terminal && !window.shell
+}

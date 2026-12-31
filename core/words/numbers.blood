@@ -1,0 +1,36 @@
+namespace pippo
+
+priv const NUMBER_UNITS: str = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen"
+priv const NUMBER_TENS: str = "twenty thirty forty fifty sixty seventy eighty ninety"
+
+pub fn number_word_value(word: str) -> Option<u64> {
+    let value: u64 = 0
+    for known in NUMBER_UNITS.split(" ") {
+        if known == word {
+            return .Some(value)
+        }
+        value += 1
+    }
+    value = 20
+    for known in NUMBER_TENS.split(" ") {
+        if known == word {
+            return .Some(value)
+        }
+        value += 10
+    }
+    .None
+}
+
+pub fn number_word_scale(word: str) -> u64 {
+    match word {
+        "hundred" => 100,
+        "thousand" => 1000,
+        "million" => 1000000,
+        "billion" => 1000000000,
+        _ => 0,
+    }
+}
+
+pub fn number_word_is(word: str) -> bool {
+    number_word_scale(word) != 0 || number_word_value(word).is_some()
+}

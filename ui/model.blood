@@ -15,6 +15,10 @@ pub enum UiMenu {
     Others
     Retention
     Letters
+    Appearance
+    SpokenLanguage
+    Device
+    CommandAction(u64)
 }
 
 /// What the interface asks of the dictation thread.
@@ -33,8 +37,6 @@ pub enum UiMsg {
     Open
     Hide
     Page(UiPage)
-    /// Looks for settings.
-    Find(str)
     Quit
     Show(Overlay)
     Delivered { heard: Heard, app: str }
@@ -54,9 +56,8 @@ pub enum UiMsg {
     Volume { percent: u32, done: bool }
     LowerTo { percent: u32, done: bool }
     UseOthers(Others)
+    UseAppearance(Appearance)
     ToggleLogin
-    ToggleListenAtStart
-    ToggleCleanup
     ToggleLowercase
     ToggleFinalPeriod
     ToggleRomanize
@@ -71,6 +72,37 @@ pub enum UiMsg {
     AllowAgain(u64)
     ForgetLearned
     CancelForget
+    ToggleCommands
+    ToggleNumbers
+    Edit { at: UiBoxId, op: UiEditOp }
+    EditText { at: UiBoxId, text: str }
+    AddSnippet
+    AddExample(u64)
+    SearchCommands(str)
+    OpenCommand(str)
+    SnippetPhrase { at: u64, text: str }
+    SnippetText { at: u64, text: str }
+    RemoveSnippet(u64)
+    AddCommand
+    CommandPhrase { at: u64, text: str }
+    CommandAction { at: u64, action: str }
+    RemoveCommand(u64)
+    PauseDraft(str)
+    PauseApp(str)
+    PauseMove(bool)
+    AllModels(bool)
+    Tidy(bool)
+    SpokenLanguage(str)
+    UseCleanup(UiCleanup)
+    UseEngine(u64)
+    FetchEngine(u64)
+    DeleteEngine(u64)
+    UseDevice(Device)
+    Packs
+    UsePolish(u64)
+    FetchPolish(u64)
+    DeletePolish(u64)
+    ResumeApp(u64)
     SetupNext
     SetupBack
     /// Chooses a model by file, or drops it.
@@ -79,6 +111,7 @@ pub enum UiMsg {
     SetupLogin
     /// What the user changed in a pasted text.
     Corrected(Vec<Correction>)
+    Unlearn
     /// Recorded just now: how many samples, and the sum of their squares.
     Level { power: f32, samples: u64 }
     WordWritten { at: u64, text: str }
@@ -86,7 +119,6 @@ pub enum UiMsg {
     AddTerm
     RemoveWord(u64)
     Search(str)
-    Past(bool)
     /// Opens a select, or closes it.
     Menu(UiMenu)
     /// Listens for a shortcut, or stops.
@@ -195,13 +227,25 @@ pub struct UiModel {
     pub settings: Settings
     pub history: History
     pub words: Vec<UiWord>
+    pub snippets: Snippets
+    pub try_text: str
+    pub edit: UiEditing
+    pub pasting: Option<UiBoxId>
+    pub command_query: str
+    pub command_open: str
+    pub pause_draft: str
+    pub pause_pick: u64
+    pub apps: Vec<UiApp>
+    pub apps_ready: bool
+    pub on_disk: Vec<str>
+    pub gpu: u32
     pub learned: Learned
+    pub notice: str
+    pub latest: Vec<Correction>
     /// The vocabulary file could not be read, so it is never written.
     pub words_locked: bool
     pub open: bool
     pub page: UiPage
-    /// The search for settings.
-    pub find: str
     pub overlay: Overlay
     pub words_query: str
     /// Forget everything learned was pressed once.
@@ -224,6 +268,8 @@ pub struct UiModel {
     pub mic_level: f32
     pub models: Vec<SpeechModel>
     pub models_open: bool
+    pub models_all: bool
+    pub tidy_open: bool
     pub models_query: str
     /// Chosen, but still loading.
     pub speech_next: Option<Speech>
@@ -238,7 +284,6 @@ pub struct UiModel {
     /// shows nothing unless it finds one.
     pub check_at_ns: u64
     pub checking_quietly: bool
-    pub past_open: bool
     pub query: str
     /// The entry being transcribed again; 0 when none is.
     pub rehearing: u64
@@ -264,13 +309,18 @@ pub struct UiModel {
     pub hud_scale: f32
     /// Empty while there is no settings window.
     pub marks: Vec<UiMark>
-    /// Windows is set to dark apps.
+    /// The windows are drawn dark.
     pub dark: bool
+    pub system_dark: bool
+    pub usage: Usage
+    pub utc_offset_minutes: i64
+    pub today: u64
     pub error: str
 }
 
 pub fn UiModel.load(folder: str, now_ms: u64) -> UiModel needs { std.sys.Fs } {
     let settings = Settings.load("$folder/settings.json")
+    settings.listen_at_start = true
     // Pruned below, so that what is dropped goes from the disk too.
     let history = History.load("$folder/history.json", now_ms, .Forever)
     let words: Vec<UiWord> = []
@@ -295,15 +345,16 @@ pub fn UiModel.load(folder: str, now_ms: u64) -> UiModel needs { std.sys.Fs } {
     let m = UiModel {
         menu: .None, recording: .None, recorder_held: [], recorder_refusal: "", sounds_open: false,
         listening: settings.listen_at_start, login: false, mics: [], mic_level: 0.0,
-        models, models_open: false, models_query: "", speech_next: .None, download: .None, fetched_bytes: 0,
-        folder: folder.clone(), settings, history, words, learned: Learned.load("$folder/learned.json"), words_locked: locked,
-        open: true, page: .General, find: "", overlay: .Hidden, words_query: "", forgetting: false, setup,
+        models, models_open: false, models_all: false, tidy_open: false, models_query: "", speech_next: .None, download: .None, fetched_bytes: 0,
+        folder: folder.clone(), settings, history, words, snippets: Snippets.load("$folder/snippets.json"), try_text: "", edit: ui_editing_new(.Try), pasting: .None, command_query: "", command_open: "", pause_draft: "", pause_pick: 0, apps: [], apps_ready: false, on_disk: [], gpu: 0, learned: Learned.load("$folder/learned.json"), notice: "", latest: [], words_locked: locked,
+        open: true, page: .Home, overlay: .Hidden, words_query: "", forgetting: false, setup,
         release: .None, offered: .None, release_bytes: 0, check_at_ns: 0, checking_quietly: false,
-        past_open: false, query: "", rehearing: 0,
-        clearing: false, held: ui.NO_KEY, menu_up: false, menu_h: UI_MENU_H, tallest: UI_WINDOW_H, still: false, wave: UiWave.new(), hud: .Listening, hud_shown: 0.0, hud_window: false, hud_scale: 1.0, marks: [], dark: false,
+        query: "", rehearing: 0,
+        clearing: false, held: ui.NO_KEY, menu_up: false, menu_h: UI_MENU_H, tallest: UI_WINDOW_H, still: false, wave: UiWave.new(), hud: .Listening, hud_shown: 0.0, hud_window: false, hud_scale: 1.0, marks: [], dark: false, system_dark: false, usage: Usage {}, utc_offset_minutes: 0, today: usage_day(now_ms, 0),
         error: if locked { "vocabulary.txt cannot be read, so it is left untouched." } else { "" },
     }
     m.prune(now_ms)
+    m.scan_local()
     m
 }
 
@@ -320,11 +371,21 @@ pub fn UiModel.prune(mut m: UiModel, now_ms: u64) needs { std.sys.Fs } {
     }
 }
 
+pub fn UiModel.follow_system_theme(mut m: UiModel, system_dark: bool) {
+    m.system_dark = system_dark
+    m.dark = m.settings.dark(system_dark)
+}
+
+pub fn UiModel.load_usage(mut m: UiModel) needs { std.sys.Fs } {
+    m.usage = Usage.load("${m.folder}/usage.json", m.history, m.utc_offset_minutes)
+}
+
 pub fn UiModel.config(m: UiModel) -> AsrConfig {
     let speech = m.speech_next.clone() ?? m.settings.speech.clone()
     AsrConfig {
-        vocabulary: m.vocabulary_text(), processing: m.settings.output,
+        vocabulary: m.vocabulary_text(), processing: m.settings.output, snippets: ui_snippets(m.snippets), aliases: m.settings.custom_commands.clone(),
         choices: if m.settings.auto { speech_choices(m.models, speech) } else { [] },
+        engines: m.engines(),
         speech, keep_clips: m.settings.recordings && m.settings.history != .Off,
     }
 }
@@ -360,9 +421,6 @@ pub fn UiModel.check_due(mut m: UiModel, now_ns: u64) -> bool {
     m.checking_quietly = true
     true
 }
-
-/// Whether the settings found show instead of a page.
-pub fn UiModel.finding(m: UiModel) -> bool { !m.find.trim().is_empty() }
 
 /// The model in use.
 pub fn UiModel.model_index(m: UiModel) -> u64 { speech_index(m.models, m.settings.speech.model) ?? 0 }
@@ -442,9 +500,17 @@ pub fn UiModel.metering(m: UiModel) -> bool {
 pub fn UiModel.begin_download(mut m: UiModel, move files: Vec<SpeechFile>, model: Option<u64>) -> UiEffect {
     m.error = ""
     m.fetched_bytes = 0
-    let first = SpeechFile { name: files[0].name.clone(), bytes: files[0].bytes, sha256: files[0].sha256.clone() }
+    let first = files[0].clone()
     m.download = .Some(UiDownload { files, at: 0, model })
     .Fetch(first)
+}
+
+pub fn ui_snippets(snippets: Snippets) -> Vec<Snippet> {
+    let items: Vec<Snippet> = []
+    for item in snippets.items {
+        items.push(item.clone())
+    }
+    items
 }
 
 /// The vocabulary file's text; rows still empty are left out.

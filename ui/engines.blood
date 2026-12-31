@@ -1,0 +1,75 @@
+namespace pippo
+
+pub fn UiModel.ready(m: UiModel, file: str) -> bool { m.on_disk.contains(file) }
+
+pub fn UiModel.scan_local(mut m: UiModel) needs { std.sys.Fs } {
+    m.on_disk = []
+    let models = polish_models()
+    let runtimes: Vec<Runtime> = [polish_runtime()]
+    for engine in speech_engines() {
+        models.push(engine.model.clone())
+        runtimes.push(engine.runtime.clone())
+    }
+    for model in models {
+        if library_installed(m.folder, model) {
+            m.on_disk.push(model.file.clone())
+        }
+    }
+    for runtime in runtimes {
+        if runtime_has(m.folder, runtime) {
+            m.on_disk.push(runtime.folder.clone())
+        }
+    }
+}
+
+pub fn UiModel.engines(m: UiModel) -> Engines {
+    let engines = Engines {}
+    if speech_engine(m.settings.engine) is .Some(engine) && m.ready(engine.model.file) && m.ready(engine.runtime.folder) {
+        engines.speech = engine.id
+        engines.language = m.settings.model_language.clone()
+        engines.gpu = engines_gpu(m.settings.device, m.gpu)
+    }
+    let polish = library_find(polish_models(), m.settings.polish_model)
+    if m.settings.polish && m.ready(polish.file) && m.ready(polish_runtime().folder) {
+        engines.polish = polish.file.clone()
+    }
+    engines
+}
+pub fn UiModel.download_of(m: UiModel, file: str) -> bool {
+    let .Some(download) = m.download else { return false }
+    for wanted in download.files {
+        if wanted.name == file {
+            return true
+        }
+    }
+    false
+}
+
+pub fn UiModel.fetch_local(mut m: UiModel, model: LocalModel, runtime: Runtime) -> UiEffect needs { std.sys.Fs } {
+    if m.download is .Some(_) {
+        return .Configure
+    }
+    let files = library_missing(m.folder, model, runtime)
+    if files.is_empty() {
+        m.scan_local()
+        return .Configure
+    }
+    m.begin_download(files, .None)
+}
+
+pub fn UiModel.delete_local(mut m: UiModel, model: LocalModel) -> UiEffect needs { std.sys.Fs } {
+    let used = m.engines()
+    if used.polish == model.file || (speech_engine(used.speech) is .Some(engine) && engine.model.file == model.file) {
+        return .None
+    }
+    m.error = try {
+        for file in model.downloads() {
+            std.sys.Fs.remove(speech_file_path(m.folder, file.name))?
+        }
+        ""
+    } catch {
+        std.sys.IoError { .. } => "Could not delete the model.",
+    }
+    m.scan_local()
+    .Configure
+}

@@ -1,0 +1,58 @@
+namespace pippo
+
+pub struct WordEdit {
+    pub word_count: u64
+    pub replacement: str
+}
+
+pub struct DottedName {
+    pub end: u64
+    pub written: str
+    pub last: str
+    pub dots: u64
+}
+
+pub const NOT_A_LABEL: str = " a an the and or but of to in on at is it this that these those my your his her our their one no each every some any another dot i you he she we they me us love like use uses used using with for from be was are has have had put add see new old first last next big little small tiny single black red white blue green yellow polka as so if not "
+
+pub const TOP_LEVEL_DOMAINS: str = " com org net io in co edu gov ai dev app uk au ca de fr jp me us info biz so xyz "
+
+pub fn word_is_ascii(word: str) -> bool {
+    for i in 0u64..word.len() {
+        if word.byte(i) >= 0x80 {
+            return false
+        }
+    }
+    true
+}
+
+pub fn words_say(text: str, words: Vec<SpokenWord>, end: u64, sign: str) -> bool {
+    words_follow(text, words, end, " ") && words[end].lower == sign && words_follow(text, words, end + 1, " ") && word_is_ascii(words[end + 1].lower)
+}
+
+pub fn label_end(text: str, words: Vec<SpokenWord>, start: u64) -> u64 {
+    let end = start + 1
+    while words_follow(text, words, end, "-") {
+        end += 1
+    }
+    end
+}
+
+pub fn dotted_name(text: str, words: Vec<SpokenWord>, start: u64) -> DottedName {
+    let end = label_end(text, words, start)
+    let written = text[words[start].from..words[end - 1].to].clone()
+    let last = words[start].lower.clone()
+    let dots: u64 = 0
+    while words_say(text, words, end, "dot") {
+        let next = label_end(text, words, end + 1)
+        last = words[end + 1].lower.clone()
+        written.push(".")
+        if words_list_has(TOP_LEVEL_DOMAINS, last) {
+            written.push(last)
+        } else {
+            written.push(text[words[end + 1].from..words[next - 1].to])
+        }
+        end = next
+        dots += 1
+    }
+    DottedName { end, written, last, dots }
+}

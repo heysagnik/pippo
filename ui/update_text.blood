@@ -1,0 +1,92 @@
+namespace pippo
+
+priv fn UiModel.box_text(m: UiModel, at: UiBoxId) -> str {
+    match at {
+        .Try => m.try_text.clone(),
+        .Snippet(i) => if i < m.snippets.items.len() { m.snippets.items[i].text.clone() } else { "" },
+    }
+}
+
+priv fn UiModel.set_box_text(mut m: UiModel, at: UiBoxId, text: str) -> UiEffect needs { std.sys.Fs } {
+    if m.box_text(at) == text {
+        return .None
+    }
+    match at {
+        .Try => { m.try_text = text.clone() },
+        .Snippet(i) => return m.set_snippet_text(i, text),
+    }
+    .None
+}
+
+priv fn UiModel.enter_box(mut m: UiModel, at: UiBoxId) {
+    if m.edit.at == at {
+        return
+    }
+    m.edit = ui_editing_new(at)
+    let end = m.box_text(at).len()
+    m.edit.select(end, end)
+}
+
+pub fn UiModel.type_text(mut m: UiModel, at: UiBoxId, added: str) -> UiEffect needs { std.sys.Fs } {
+    m.enter_box(at)
+    let text = m.edit.insert(m.box_text(at), added)
+    m.set_box_text(at, text)
+}
+
+pub fn UiModel.edit_box(mut m: UiModel, at: UiBoxId, op: UiEditOp) -> UiEffect needs { std.sys.Fs } {
+    match op {
+        .Measure { width } => {
+            if !m.edit.focused {
+                m.enter_box(at)
+            }
+            if m.edit.at == at {
+                m.edit.width = width
+            }
+        },
+        .Blur => if m.edit.at == at {
+            m.edit.focused = false
+            m.edit.dragging = false
+        },
+        .Release => { m.edit.dragging = false },
+        .Focus { width } => {
+            m.enter_box(at)
+            m.edit.focused = true
+            if width > 0.0 {
+                m.edit.width = width
+            }
+        },
+        .Place { at: caret, extend, drag } => {
+            m.enter_box(at)
+            m.edit.focused = true
+            m.edit.dragging = drag
+            m.edit.select(if extend { m.edit.anchor } else { caret }, caret)
+        },
+        .Key { key } => return m.press_in_box(at, key),
+    }
+    .None
+}
+
+priv fn UiModel.press_in_box(mut m: UiModel, at: UiBoxId, key: ui.EditKey) -> UiEffect needs { std.sys.Fs } {
+    m.enter_box(at)
+    let before = m.box_text(at)
+    let selected = m.edit.selected(before)
+    if key == .Paste {
+        m.pasting = .Some(at)
+        return .None
+    }
+    if (key == .Copy || key == .Cut) && selected.is_empty() {
+        return .None
+    }
+    let text = m.edit.press(before, key)
+    let saved = m.set_box_text(at, text)
+    if key == .Copy || key == .Cut {
+        return .Copy(selected)
+    }
+    saved
+}
+
+pub fn UiModel.paste_into_box(mut m: UiModel, pasted: str) -> UiEffect needs { std.sys.Fs } {
+    let waiting = std.mem.replace(mut m.pasting, .None)
+    let .Some(at) = waiting else { return .None }
+    m.type_text(at, pasted)
+}

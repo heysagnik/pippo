@@ -1,0 +1,214 @@
+namespace pippo
+
+priv fn settle(mut app: App, mut d: FakeDesk) {
+    for _ in 0u64..60u64 {
+        app.tick { c => fake_io(mut d, c) }
+        d.now += 10
+        if app.pastes.is_empty() && app.stage == .Free {
+            return
+        }
+    }
+    assert app.pastes.is_empty()
+}
+
+priv fn deliver(mut app: App, mut d: FakeDesk, move heard: Heard) {
+    app.pastes.push(PasteItem { heard, copy_only: false })
+    settle(mut app, mut d)
+}
+
+priv fn heard_from(said: str, snippets: Vec<Snippet>) -> Heard {
+    let lists = OutputLists { vocabulary: Vocabulary.parse(""), aliases: [], snippets: snippets.clone() }
+    output_apply(Processing {}, "en", lists, said)
+}
+
+priv fn user_types(mut app: App, mut d: FakeDesk, how: u64) {
+    let chord: Vec<u32> = match how {
+        0 => [0x41],
+        1 => [0x20],
+        2 => [0xA2, 0x56],
+        3 => [0xA2, 0x5A],
+        4 => [0x56],
+        5 => [0x5A],
+        6 => [0xA0, 0x42],
+        _ => [0x08],
+    }
+    for vk in chord {
+        key(mut d, vk, true)
+    }
+    for vk in chord {
+        key(mut d, vk, false)
+    }
+    d.doc.push(std.text.Char('U'))
+    d.doc.push(std.text.Char(' '))
+    app.tick { c => fake_io(mut d, c) }
+}
+
+priv fn starts_with(whole: Vec<std.text.Char>, head: Vec<std.text.Char>) -> bool {
+    if head.len() > whole.len() {
+        return false
+    }
+    for i in 0u64..head.len() {
+        if whole[i] != head[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn doc_text(d: FakeDesk) -> str { command_text_string(d.doc) }
+
+priv fn sweep_commands() -> Vec<str> {
+    sweep_list("Backspace.|back space|backspace twice|backspace 7 times|Delete last word.|delete the last word|Delete last sentence.|delete previous sentence|Scratch that.|Undo that.|uppercase that|Lowercase that.|put that in quotes|Put that in brackets.|Backspace. Backspace.|delete last word, delete last word|scratch that, backspace")
+}
+
+priv fn sweep_dictations() -> Vec<str> {
+    sweep_list("hello world|Hello, World.|one two three.|First. Second sentence here.|New line.|new paragraph|Buy, new bullet, milk|café 😀 ok|नमस्ते दुनिया।|x|a, comma, b|The backspace key is broken.|my sign off|open bracket 1 close bracket|wow exclamation mark")
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: voice edits on a fake desk never remove what the user typed" {
+    let commands = sweep_commands()
+    let dictations = sweep_dictations()
+    let snippets: Vec<Snippet> = [Snippet { phrase: "my sign off", text: "Best regards,\nSam 😀" }]
+    let dice = Dice { state: 909 }
+    let cases: u64 = 0
+    for _ in 0u64..1500u64 {
+        let d = fake_desk()
+        let app = start(mut d)
+        let mine: Vec<std.text.Char> = []
+        for c in "typed by the user. ".chars() {
+            d.doc.push(c)
+            mine.push(c)
+        }
+        for _ in 0u64..40u64 {
+            let before = d.doc.len()
+            match dice.pick(10) {
+                0 | 1 | 2 => deliver(mut app, mut d, heard_from(dice.one(dictations), snippets)),
+                3 | 4 | 5 | 6 => {
+                    deliver(mut app, mut d, heard_from(dice.one(commands), snippets))
+                    assert starts_with(d.doc, mine)
+                },
+                7 => {
+                    user_types(mut app, mut d, dice.pick(8))
+                    mine = d.doc.clone()
+                },
+                8 => {
+                    if dice.pick(2) == 0 {
+                        d.mouse += 1
+                    } else {
+                        d.front = 2
+                        app.tick { c => fake_io(mut d, c) }
+                        d.front = 1
+                    }
+                    app.tick { c => fake_io(mut d, c) }
+                    mine = d.doc.clone()
+                },
+                _ => {
+                    d.terminal = true
+                    deliver(mut app, mut d, heard_from("scratch that", snippets))
+                    deliver(mut app, mut d, heard_from("backspace", snippets))
+                    d.terminal = false
+                    assert d.doc.len() == before
+                },
+            }
+            assert starts_with(d.doc, mine)
+            cases += 1
+        }
+    }
+    assert cases == 60000
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: each voice edit right after a paste gives the expected field" {
+    let snippets: Vec<Snippet> = [Snippet { phrase: "my sign off", text: "Best regards,\nSam 😀" }]
+    let edits: Vec<str> = sweep_list("Backspace.|backspace 3 times|Delete last word.|Delete last sentence.|Scratch that.")
+    let cases: u64 = 0
+    let dice = Dice { state: 1234 }
+    let words = sweep_list("alpha|Beta|café|😀|नमस्ते|42")
+    for _ in 0u64..3000u64 {
+        let first = "${dice.one(words)} ${dice.one(words)}."
+        let second = "${dice.one(words)} ${dice.one(words)}"
+        for edit in edits {
+            let d = fake_desk()
+            let app = start(mut d)
+            deliver(mut app, mut d, Heard { text: first.clone() })
+            deliver(mut app, mut d, Heard { text: second.clone(), verbatim: true })
+            let whole = doc_text(d)
+            assert whole == "$first $second"
+            deliver(mut app, mut d, heard_from(edit, snippets))
+            let got = doc_text(d)
+            let last_word = ""
+            for part in second.split(" ") {
+                last_word = part.clone()
+            }
+            if edit == "Scratch that." {
+                assert got == first
+            } else if edit == "Delete last sentence." {
+                assert got == first
+            } else if edit == "Delete last word." {
+                assert got == whole[0..whole.len() - last_word.len() - 1].clone()
+            } else {
+                let count: u64 = if edit == "Backspace." { 1 } else { 3 }
+                assert proc_chars(got).len() == proc_chars(whole).len() - count
+                assert whole.starts_with(got)
+            }
+            cases += 1
+        }
+    }
+    assert cases == 15000
+}
+
+test "a lone delete acts on what pippo pasted, again and again, and never past it" {
+    let d = fake_desk()
+    let app = start(mut d)
+    for c in "mine ".chars() {
+        d.doc.push(c)
+    }
+    say(mut app, mut d, move heard_from("One two. Three four.", []))
+    say(mut app, mut d, move heard_from("five", []))
+    say(mut app, mut d, move heard_from("Back space.", []))
+    assert doc_text(d) == "mine One two. Three four. Fiv"
+    say(mut app, mut d, move heard_from("Delete the last word.", []))
+    say(mut app, mut d, move heard_from("delete last sentence", []))
+    assert doc_text(d) == "mine One two."
+    say(mut app, mut d, move heard_from("delete last word. delete last word.", []))
+    assert doc_text(d) == "mine "
+    say(mut app, mut d, move heard_from("backspace", []))
+    assert doc_text(d) == "mine "
+    assert d.pastes.len() == 2
+}
+
+test "uppercase, lowercase and quotes alone rewrite the last sentence" {
+    let d = fake_desk()
+    let app = start(mut d)
+    say(mut app, mut d, move heard_from("Fine. make it loud.", []))
+    say(mut app, mut d, move heard_from("Uppercase that.", []))
+    assert doc_text(d) == "Fine. MAKE IT LOUD."
+    say(mut app, mut d, move heard_from("put that in quotes", []))
+    assert doc_text(d) == "Fine. \"MAKE IT LOUD\"."
+    say(mut app, mut d, move heard_from("scratch that", []))
+    assert doc_text(d) == "Fine. "
+}
+
+test "the paste and undo keys typed without their modifiers count as typing" {
+    for how in [2u64, 3, 4, 5] {
+        let d = fake_desk()
+        let app = start(mut d)
+        deliver(mut app, mut d, Heard { text: "hello" })
+        user_types(mut app, mut d, how)
+        deliver(mut app, mut d, heard_from("delete last word", []))
+        assert d.backspaces == 0
+    }
+}
+
+test "a partly sent erase is not sent again" {
+    let d = fake_desk()
+    let app = start(mut d)
+    deliver(mut app, mut d, Heard { text: "hello" })
+    d.partial = true
+    deliver(mut app, mut d, heard_from("backspace", []))
+    deliver(mut app, mut d, heard_from("backspace", []))
+    assert d.erases == 1
+}

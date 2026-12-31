@@ -1,0 +1,206 @@
+namespace pippo
+
+@derive(Copy, Eq, Show)
+pub enum Amend {
+    Last
+    Characters { count: u64 }
+    Word
+    Sentence
+    Recase { upper: bool }
+    Wrap { brackets: bool }
+}
+
+pub struct Amendment {
+    pub units: u64
+    pub kept: Vec<std.text.Char>
+    pub typed: str
+}
+
+priv fn amend_is_newline(c: std.text.Char) -> bool { c == '\n' || c == '\r' }
+
+priv fn amend_is_blank(c: std.text.Char) -> bool { !amend_is_newline(c) && std.text.is_whitespace(c) }
+
+priv fn amend_is_wide_mark(c: std.text.Char) -> bool {
+    c == 0x0964 || c == 0x0965 || c == 0x3001 || c == 0x3002 || c == 0xFF01 || c == 0xFF0C || c == 0xFF1F || c == 0x061F || c == 0x06D4
+}
+
+priv fn amend_is_trailing(c: std.text.Char) -> bool {
+    command_is_mark(c) || command_is_closer(c) || amend_is_wide_mark(c) || c == 0x2026
+}
+
+priv fn amend_ends_sentence(c: std.text.Char) -> bool {
+    command_is_sentence_end(c) || c == 0x2026 || (amend_is_wide_mark(c) && c != 0x3001 && c != 0xFF0C)
+}
+
+priv fn amend_is_emoji(c: std.text.Char) -> bool {
+    (c >= 0x1F000 && c <= 0x1FAFF) || (c >= 0x2600 && c <= 0x27BF) || (c >= 0x2300 && c <= 0x23FF) || (c >= 0x2B00 && c <= 0x2BFF) || c == 0x00A9 || c == 0x00AE || c == 0x2764
+}
+
+priv fn amend_is_extender(c: std.text.Char) -> bool {
+    (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0100 && c <= 0xE01EF) || (c >= 0x1F3FB && c <= 0x1F3FF) || (c >= 0xE0020 && c <= 0xE007F) || c == 0x20E3
+}
+
+priv fn amend_is_flag_half(c: std.text.Char) -> bool { c >= 0x1F1E6 && c <= 0x1F1FF }
+
+priv fn amend_unit_end(chars: Vec<std.text.Char>, from: u64) -> u64 {
+    let first = chars[from]
+    let end = from + 1
+    if first == '\r' && end < chars.len() && chars[end] == '\n' {
+        return end + 1
+    }
+    if amend_is_newline(first) {
+        return end
+    }
+    if amend_is_flag_half(first) && end < chars.len() && amend_is_flag_half(chars[end]) {
+        return end + 1
+    }
+    let emoji = amend_is_emoji(first)
+    while end < chars.len() {
+        if amend_is_extender(chars[end]) {
+            end += 1
+        } else if emoji && chars[end] == 0x200D && end + 1 < chars.len() && amend_is_emoji(chars[end + 1]) {
+            end += 2
+        } else {
+            break
+        }
+    }
+    end
+}
+
+priv fn amend_unit_starts(chars: Vec<std.text.Char>) -> Vec<u64> {
+    let starts: Vec<u64> = []
+    let at: u64 = 0
+    while at < chars.len() {
+        starts.push(at)
+        at = amend_unit_end(chars, at)
+    }
+    starts
+}
+
+pub fn amend_units(chars: Vec<std.text.Char>, from: u64) -> u64 {
+    let units: u64 = 0
+    for start in amend_unit_starts(chars) {
+        if start >= from {
+            units += 1
+        }
+    }
+    units
+}
+
+priv fn amend_characters_from(chars: Vec<std.text.Char>, count: u64) -> u64 {
+    let starts = amend_unit_starts(chars)
+    if starts.is_empty() {
+        return chars.len()
+    }
+    starts[starts.len() - std.num.min(count, starts.len())]
+}
+
+priv fn amend_newlines_from(chars: Vec<std.text.Char>) -> u64 {
+    let at = chars.len()
+    while at > 0 && amend_is_newline(chars[at - 1]) {
+        at -= 1
+    }
+    at
+}
+
+priv fn amend_blanks_from(chars: Vec<std.text.Char>, end: u64) -> u64 {
+    let at = end
+    while at > 0 && amend_is_blank(chars[at - 1]) {
+        at -= 1
+    }
+    at
+}
+
+priv fn amend_trailing_from(chars: Vec<std.text.Char>) -> u64 {
+    let at = chars.len()
+    while at > 0 && (amend_is_blank(chars[at - 1]) || amend_is_trailing(chars[at - 1])) {
+        at -= 1
+    }
+    at
+}
+
+priv fn amend_word_from(chars: Vec<std.text.Char>) -> u64 {
+    let at = amend_trailing_from(chars)
+    while at > 0 && !std.text.is_whitespace(chars[at - 1]) && !amend_is_wide_mark(chars[at - 1]) {
+        at -= 1
+    }
+    amend_blanks_from(chars, at)
+}
+
+priv fn amend_boundary_before(chars: Vec<std.text.Char>, at: u64) -> bool {
+    if amend_is_newline(chars[at - 1]) {
+        return true
+    }
+    let end = at
+    while end > 0 && command_is_closer(chars[end - 1]) {
+        end -= 1
+    }
+    end > 0 && amend_ends_sentence(chars[end - 1]) && (std.text.is_whitespace(chars[at]) || amend_is_wide_mark(chars[end - 1]))
+}
+
+priv fn amend_sentence_from(chars: Vec<std.text.Char>) -> u64 {
+    let at = amend_trailing_from(chars)
+    while at > 0 && !(at < chars.len() && amend_boundary_before(chars, at)) {
+        at -= 1
+    }
+    amend_blanks_from(chars, at)
+}
+
+priv fn amend_cut(chars: Vec<std.text.Char>, from: u64, typed: str) -> Option<Amendment> {
+    if from >= chars.len() {
+        return .None
+    }
+    let kept: Vec<std.text.Char> = []
+    for i in 0u64..from {
+        kept.push(chars[i])
+    }
+    .Some(Amendment { units: amend_units(chars, from), kept, typed: typed.clone() })
+}
+
+priv fn amend_erase_from(chars: Vec<std.text.Char>, amend: Amend) -> u64 {
+    if amend is .Characters { count } {
+        return amend_characters_from(chars, count)
+    }
+    let newlines = amend_newlines_from(chars)
+    if newlines < chars.len() {
+        return newlines
+    }
+    if amend == .Word { amend_word_from(chars) } else { amend_sentence_from(chars) }
+}
+
+priv fn amend_rewritten(sentence: Vec<std.text.Char>, amend: Amend) -> str {
+    let out = sentence.clone()
+    match amend {
+        .Recase { upper } => command_text_recase_sentence(mut out, upper),
+        .Wrap { brackets } => command_text_wrap_sentence(mut out, if brackets { "()" } else { "\"\"" }),
+        _ => {},
+    }
+    command_text_string(out)
+}
+
+priv fn amend_rewrite(chars: Vec<std.text.Char>, amend: Amend) -> Option<Amendment> {
+    let from = amend_sentence_from(chars)
+    while from < chars.len() && std.text.is_whitespace(chars[from]) {
+        from += 1
+    }
+    let sentence: Vec<std.text.Char> = []
+    for i in from..chars.len() {
+        sentence.push(chars[i])
+    }
+    let typed = amend_rewritten(sentence, amend)
+    if sentence.is_empty() || typed == command_text_string(sentence) {
+        return .None
+    }
+    amend_cut(chars, from, typed)
+}
+
+pub fn amend_plan(chars: Vec<std.text.Char>, last: Option<u64>, amend: Amend) -> Option<Amendment> {
+    match amend {
+        .Last => {
+            let .Some(from) = last else { return .None }
+            amend_cut(chars, from, "")
+        },
+        .Characters { .. } | .Word | .Sentence => amend_cut(chars, amend_erase_from(chars, amend), ""),
+        .Recase { .. } | .Wrap { .. } => amend_rewrite(chars, amend),
+    }
+}

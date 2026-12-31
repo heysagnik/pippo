@@ -2,7 +2,7 @@ import { Bento } from '@/components/bento';
 import { Footer } from '@/components/footer';
 import { Hero } from '@/components/hero';
 import { Nav } from '@/components/nav';
-import { RELEASES, REPO } from './site';
+import { DOWNLOAD, REPO } from './site';
 
 export default function Home() {
   return (
@@ -10,14 +10,14 @@ export default function Home() {
       <a href="#main" className="sr-only z-30 rounded-lg bg-accent px-4 py-2 text-white focus:not-sr-only focus:fixed focus:top-3 focus:left-3">
         Skip to content
       </a>
-      <Nav download={RELEASES} repo={REPO} />
+      <Nav download={DOWNLOAD} repo={REPO} />
 
       <main id="main">
-        <Hero download={RELEASES} repo={REPO} />
+        <Hero download={DOWNLOAD} repo={REPO} />
         <Bento />
       </main>
 
-      <Footer download={RELEASES} repo={REPO} />
+      <Footer download={DOWNLOAD} repo={REPO} />
     </>
   );
 }

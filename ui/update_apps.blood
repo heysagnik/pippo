@@ -1,0 +1,19 @@
+namespace pippo
+
+pub fn UiModel.pause_app(mut m: UiModel, typed: str) needs { std.sys.Fs } {
+    let name = ui_program_name(typed)
+    if name.is_empty() {
+        return
+    }
+    m.pause_draft = ""
+    if !m.settings.paused_apps.contains(name) {
+        m.settings.paused_apps.push(name.clone())
+        ui_save_settings(mut m)
+    }
+}
+
+pub fn UiModel.resume_app(mut m: UiModel, at: u64) needs { std.sys.Fs } {
+    if ui_remove_at(mut m.settings.paused_apps, at) {
+        ui_save_settings(mut m)
+    }
+}

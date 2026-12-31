@@ -1,0 +1,13 @@
+namespace pippo
+
+pub fn ui_remove_at<T>(mut items: Vec<T>, at: u64) -> bool {
+    if at >= items.len() {
+        return false
+    }
+    let index: u64 = 0
+    items.retain { _ =>
+        index += 1
+        index - 1 != at
+    }
+    true
+}

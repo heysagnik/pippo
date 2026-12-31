@@ -1,0 +1,234 @@
+namespace pippo
+
+priv struct Triggered {
+    phrase: str
+    text: str
+}
+
+priv fn sweep_triggers() -> Vec<Triggered> {
+    [
+        Triggered { phrase: "my email", text: "me@example.com" },
+        Triggered { phrase: "my email signature", text: "Best regards,\nSam." },
+        Triggered { phrase: "sign off", text: "cheers!" },
+        Triggered { phrase: "home address", text: "12 Park Street\r\nSpringfield 12345" },
+        Triggered { phrase: "meeting link", text: "https://example.com/a?b=c" },
+        Triggered { phrase: "thumbs up", text: "👍🏽 👨‍👩‍👧 🇮🇳" },
+        Triggered { phrase: "मेरा पता", text: "दिल्ली।" },
+        Triggered { phrase: "Émile's note", text: "É. Zola 🖋" },
+        Triggered { phrase: "follow-up", text: "\tFollowing up.\n\n- One\n- Two " },
+        Triggered { phrase: "intro", text: "Hi, I'm Sam" },
+        Triggered { phrase: "new line address", text: "1 New Line Road" },
+        Triggered { phrase: "address two", text: "Flat 2" },
+        Triggered { phrase: "my comma note", text: "a, b" },
+        Triggered { phrase: "scratch that reply", text: "No thanks" },
+    ]
+}
+
+priv fn sweep_snippets() -> Vec<Snippet> {
+    let out: Vec<Snippet> = []
+    for item in sweep_triggers() {
+        out.push(Snippet { phrase: item.phrase.clone(), text: item.text.clone() })
+    }
+    out
+}
+
+priv fn sweep_punctuated(text: str) -> bool { text.ends_with(".") || text.ends_with("!") || text.ends_with("।") }
+
+priv fn sweep_split(phrase: str, joiner: str) -> str { phrase.replace(" ", joiner) }
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: a trigger said alone types its text exactly" {
+    let snippets = sweep_snippets()
+    let heads = sweep_list("| |\"|“|'|... |\n")
+    let tails = sweep_list("|.|!|?|...|,| .|;|:|\"|”|।|…|。| ?!")
+    let asks = sweep_list("|insert |Insert |INSERT |insert, |Insert: |Insert. ")
+    let cases: u64 = 0
+    for item in sweep_triggers() {
+        for style in 0u64..4u64 {
+            for joiner in sweep_list(" |  |-|, ") {
+                let said = sweep_styled(sweep_split(item.phrase, joiner), style)
+                for ask in asks {
+                    for head in heads {
+                        for tail in tails {
+                            let heard = "$head$ask$said$tail"
+                            let got = snippets_expand(snippets, heard)
+                            if got.text != item.text {
+                                dbg(heard.clone())
+                                dbg(got.text.clone())
+                            }
+                            assert got.verbatim
+                            assert got.text == item.text
+                            cases += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert cases == 164640
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: insert expands at the start, middle and end of a sentence" {
+    let snippets = sweep_snippets()
+    let befores = sweep_list("|Please see |Here: |First line.\n|(|café 😀 |मैं |Send |Hello, |Done. ")
+    let afters = sweep_list("| today| and more|, thanks|) ok|\nBye| now.| please?|. Next one| 👍| तक")
+    let cases: u64 = 0
+    for item in sweep_triggers() {
+        for style in 0u64..4u64 {
+            for joiner in sweep_list(" |  |-") {
+                for ask in sweep_list("insert |Insert |insert, |INSERT  ") {
+                    for before in befores {
+                        for after in afters {
+                            let heard = "$before$ask${sweep_styled(sweep_split(item.phrase, joiner), style)}$after"
+                            let got = snippets_expand(snippets, heard)
+                            let rest = if (after.starts_with(",") || after.starts_with(".")) && sweep_punctuated(item.text) { after[1..after.len()].clone() } else { after.clone() }
+                            let wanted = "$before${item.text}$rest"
+                            if got.text != wanted {
+                                dbg(heard.clone())
+                                dbg(got.text.clone())
+                            }
+                            assert got.text == wanted
+                            cases += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert cases == 73920
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: speech that only resembles a trigger stays as said" {
+    let snippets = sweep_snippets()
+    let befores = sweep_list("|Please send |I wrote |the |reinsert |re-insert |inserting |insertion of |We discussed |You can find |मैं |Remember, |Ask about ")
+    let afters = sweep_list("| today| is wrong| again, please|. Then more| 😀| now|, right?| tomorrow| was sent|\nBye")
+    let cases: u64 = 0
+    for item in sweep_triggers() {
+        for style in 0u64..4u64 {
+            let said = sweep_styled(item.phrase, style)
+            for before in befores {
+                for after in afters {
+                    if !(before.is_empty() && after.is_empty()) {
+                        for heard in ["$before$said$after", "so $before$said$after", "$before${said}x$after", "insert ${said}ing$after", "insert x$said$after"] {
+                            if snippet_whole(snippet_phrases(snippets), heard).is_none() && !std.text.lower(heard).starts_with("insert ${std.text.lower(said)}") {
+                                let got = snippets_expand(snippets, heard)
+                                if got.text != heard {
+                                    dbg(heard.clone())
+                                    dbg(got.text.clone())
+                                }
+                                assert got.text == heard
+                                assert !got.verbatim
+                                cases += 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert cases == 31808
+}
+
+priv fn sweep_lists(snippets: Vec<Snippet>) -> OutputLists {
+    OutputLists { vocabulary: Vocabulary.parse(""), aliases: [], snippets: snippets.clone() }
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: a trigger said alone survives the whole output pipeline" {
+    let snippets = sweep_snippets()
+    let cases: u64 = 0
+    let settings: Vec<Processing> = [Processing {}, Processing { lowercase: true, no_final_period: true }, Processing { commands: false, numbers: false }, Processing { cleanup: false }]
+    for item in sweep_triggers() {
+        for processing in settings {
+            for style in 0u64..4u64 {
+                for tail in sweep_list("|.|!|?|...|,") {
+                    for head in sweep_list("|insert |Um, ") {
+                        let heard = "$head${sweep_styled(item.phrase, style)}$tail"
+                        if head == "Um, " && !processing.cleanup {
+                            continue
+                        }
+                        let got = output_apply(processing, "en", sweep_lists(snippets), heard)
+                        if got.text != item.text {
+                            dbg(heard.clone())
+                            dbg(got.text.clone())
+                        }
+                        assert got.amends.is_empty()
+                        assert got.verbatim
+                        assert got.text == item.text
+                        cases += 1
+                    }
+                }
+            }
+        }
+    }
+    assert cases == 3696
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: commands and triggers in one dictation" {
+    let snippets = sweep_snippets()
+    let cases: u64 = 0
+    let dice = Dice { state: 2024 }
+    let triggers = sweep_triggers()
+    let breaks: Vec<str> = sweep_list("new line|New line|new paragraph|New Paragraph")
+    for _ in 0u64..16000u64 {
+        let first = triggers[dice.pick(10)]
+        let second = triggers[dice.pick(10)]
+        let command = dice.one(breaks)
+        let gap = if command.len() > 8 { "\n\n" } else { "\n" }
+        let heard = "Insert ${first.phrase}, $command, insert ${second.phrase}."
+        let got = output_apply(Processing {}, "en", sweep_lists(snippets), heard)
+        let tail = if sweep_punctuated(second.text) { "" } else { "." }
+        let wanted = "${first.text}$gap${second.text}$tail"
+        if got.text != wanted {
+            dbg(heard.clone())
+            dbg(got.text.clone())
+        }
+        assert got.text == wanted
+        cases += 1
+    }
+    assert cases == 16000
+}
+
+@tag("sweep")
+@timeout(ms: 600000)
+test "sweep: editing an expanded snippet stays inside what was pasted" {
+    let cases: u64 = 0
+    let heads = sweep_list("|Hi. |one two |नमस्ते। |x\n")
+    for item in sweep_triggers() {
+        for head in heads {
+            for tail in sweep_list("| done|.| 👍🏽|\n") {
+                let trail = proc_chars("$head${item.text}$tail")
+                for count in 1u64..8u64 {
+                    for amend in [Amend.Characters { count }, Amend.Word, Amend.Sentence, Amend.Last] {
+                        let last = proc_chars(head).len()
+                        let .Some(plan) = amend_plan(trail, .Some(last), amend) else {
+                            continue
+                        }
+                        assert plan.kept.len() < trail.len()
+                        assert command_text_string(trail).starts_with(command_text_string(plan.kept))
+                        assert plan.units <= trail.len() - plan.kept.len()
+                        assert plan.units > 0
+                        if amend == .Last {
+                            assert command_text_string(plan.kept) == head
+                        }
+                        let left = plan.kept.clone()
+                        while amend_plan(left, .None, amend) is .Some(next) {
+                            assert next.kept.len() < left.len()
+                            left = next.kept.clone()
+                        }
+                        cases += 1
+                    }
+                }
+            }
+        }
+    }
+    assert cases == 9800
+}

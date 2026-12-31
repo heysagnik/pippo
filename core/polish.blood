@@ -1,0 +1,103 @@
+namespace pippo
+
+pub const POLISH_LEAST_WORDS: u64 = 4
+pub const POLISH_MOST_WORDS: u64 = 350
+priv const POLISH_FILLERS: str = " um uh erm er ah like so well "
+priv const POLISH_NEGATIONS: str = " not no never none nothing nobody nowhere neither nor without cannot "
+
+priv const POLISH_INSTRUCTIONS: str = "Clean up speech-to-text transcription. Only make changes when there is a clear error. If the text is already correct, output it exactly as-is.\n\nThe user input may include an <APP-CONTEXT> section with focused app, document, URL, selected text, or OCR screen text. Use it only to resolve obvious transcription errors, names, acronyms, and formatting intent. Never copy app context into the output unless the user dictated it.\n\nYou may: fix obvious misspellings, remove filler words (um, uh, like), apply 'scratch that' deletions, and format numbered or bullet lists when dictated.\n\nDo not: paraphrase, reword, add words, remove meaningful words, change the meaning in any way, wrap the output in markdown, code fences, tags, labels, or commentary, or repeat the output more than once. Preserve the speaker's original phrasing."
+
+pub fn polish_prompt(transcript: str) -> str {
+    let said = transcript.replace("<|", "< |")
+    "<|im_start|>user\n$POLISH_INSTRUCTIONS\n\n$said<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+}
+
+priv fn polish_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let plain = text.replace("’", "'")
+    for found in words_split(plain, WordRule { joins_apostrophes: true, splits_on_punctuation: true }) {
+        words.push(found.lower.clone())
+    }
+    words
+}
+
+pub fn polish_suits(draft: str) -> bool {
+    let count = polish_words(draft).len()
+    count >= POLISH_LEAST_WORDS && count <= POLISH_MOST_WORDS
+}
+
+priv fn polish_is_number(word: str) -> bool {
+    if word.is_empty() {
+        return false
+    }
+    let first = word.byte(0)
+    (first >= '0' && first <= '9') || number_word_is(word)
+}
+
+priv fn polish_is_negation(word: str) -> bool {
+    words_list_has(POLISH_NEGATIONS, word) || word.ends_with("n't")
+}
+
+priv fn polish_kept(words: Vec<str>, keep: str -> bool) -> Vec<str> {
+    let found: Vec<str> = []
+    for word in words {
+        if keep(word) {
+            found.push(word.clone())
+        }
+    }
+    found.sort()
+    found
+}
+
+priv fn polish_unknown(words: Vec<str>, known: Vec<str>) -> Vec<str> {
+    let spare = known.clone()
+    let unknown: Vec<str> = []
+    for word in words {
+        let found = false
+        for at in 0..spare.len() {
+            if spare[at] == word {
+                spare[at] = ""
+                found = true
+                break
+            }
+        }
+        if !found {
+            unknown.push(word.clone())
+        }
+    }
+    unknown
+}
+
+priv fn polish_respells(word: str, dropped: Vec<str>) -> bool {
+    for old in dropped {
+        if !old.is_empty() && !word.is_empty() && old.byte(0) == word.byte(0) && old.len() <= word.len() + 2 && word.len() <= old.len() + 2 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn polish_only_respells(added: Vec<str>, dropped: Vec<str>) -> bool {
+    for word in added {
+        if !polish_respells(word, dropped) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn polish_accepts(draft: str, written: str) -> bool {
+    let before = polish_words(draft)
+    let after = polish_words(written)
+    if after.is_empty() || written.contains("<|") || written.contains("<think") {
+        return false
+    }
+    let allowed = std.num.max<u64>(before.len() / 10, 1)
+    let lost = polish_unknown(polish_kept(before) { w => !words_list_has(POLISH_FILLERS, w) }, after)
+    let added = polish_unknown(after, before)
+    added.len() <= allowed
+        && polish_only_respells(added, polish_unknown(before, after))
+        && lost.len() * 3 <= before.len()
+        && polish_kept(before) { w => polish_is_number(w) } == polish_kept(after) { w => polish_is_number(w) }
+        && polish_kept(before) { w => polish_is_negation(w) } == polish_kept(after) { w => polish_is_negation(w) }
+}

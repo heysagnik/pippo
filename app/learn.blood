@@ -19,6 +19,7 @@ priv enum WatchStage {
     /// Clicked; the cursor is asked for once the button is up.
     Clicked { since_ms: u64 }
     Asking { until_ms: u64 }
+    Reading { until_ms: u64 }
 }
 
 priv struct Watch {
@@ -29,6 +30,7 @@ priv struct Watch {
     line: Typed
     until_ms: u64
     stage: WatchStage
+    blind: bool = false
 }
 
 /// Wipes what was followed, learning nothing from it.
@@ -44,25 +46,84 @@ priv fn app_forget(io: DeskCall -> DeskReply, mut app: App) {
     }
 }
 
-/// The user has moved on: takes the followed text as it stands.
 priv fn app_watch_end(io: DeskCall -> DeskReply, mut app: App) {
     if std.mem.replace(mut app.watch, .None) is .Some(watch) {
-        app_report(io, move watch)
+        app_finish(io, mut app, move watch)
     }
 }
 
-priv fn app_report(io: DeskCall -> DeskReply, move watch: Watch) {
-    if !(watch.stage is .Checking) {
-        let corrections = learn_corrections(watch.pasted, watch.line.text())
-        if !corrections.is_empty() {
-            app_do(io, .Corrected { corrections: move corrections })
-        }
+priv fn app_finish(io: DeskCall -> DeskReply, mut app: App, move watch: Watch) {
+    if watch.stage is .Checking {
+        app_disarm(io, move watch)
+        return
+    }
+    if watch.terminal {
+        app_report(io, move watch, .None)
+        return
+    }
+    if !(watch.stage is .Reading) {
+        app_do(io, .FieldAfter { reach: app_reach(watch) })
+        watch.stage = .Reading { until_ms: app_num(io, .Now) + APP_ASK_MS }
+    }
+    app.watch = .Some(move watch)
+}
+
+priv fn app_reach(watch: Watch) -> u64 { watch.line.len() * 2 + 64 }
+
+priv fn app_report(io: DeskCall -> DeskReply, move watch: Watch, field: Option<str>) {
+    let corrections = app_fixes(watch, field)
+    if !corrections.is_empty() {
+        app_do(io, .Corrected { corrections: move corrections })
     }
     app_disarm(io, move watch)
 }
 
+priv fn app_fixes(watch: Watch, field: Option<str>) -> Vec<Correction> {
+    if field is .Some(text) && learn_in_field(watch.pasted, text) is .Some(found) {
+        return found.clone()
+    }
+    if watch.blind { [] } else { learn_corrections(watch.pasted, watch.line.text()) }
+}
+
+priv fn app_whole_words(before: str, selected: str, after: str, reach: u64) -> str {
+    let head = if proc_chars(before).len() >= reach { app_after_space(before) } else { before.clone() }
+    let tail = if proc_chars(after).len() >= reach { app_before_space(after) } else { after.clone() }
+    "$head$selected$tail"
+}
+
+priv fn app_after_space(text: str) -> str {
+    let out = ""
+    let started = false
+    for c in text.chars() {
+        if started {
+            std.text.push_char(mut out, c)
+        }
+        started = started || std.text.is_whitespace(c)
+    }
+    out
+}
+
+priv fn app_before_space(text: str) -> str {
+    let out = ""
+    let word = ""
+    for c in text.chars() {
+        if std.text.is_whitespace(c) {
+            out.push(word)
+            word = ""
+        }
+        std.text.push_char(mut word, c)
+    }
+    out
+}
+
 priv fn app_watch_start(io: DeskCall -> DeskReply, mut app: App, now: u64) {
-    app_forget(io, mut app)
+    if std.mem.replace(mut app.watch, .None) is .Some(old) {
+        if old.stage is .Reading {
+            app_report(io, move old, .None)
+        } else {
+            app_disarm(io, move old)
+        }
+    }
     if app.learn {
         let hwnd = app_num(io, .Foreground)
         app_do(io, .FieldLook { hwnd })
@@ -74,12 +135,35 @@ priv fn app_watch_start(io: DeskCall -> DeskReply, mut app: App, now: u64) {
     }
 }
 
+priv fn app_read_back(io: DeskCall -> DeskReply, mut app: App, move watch: Watch, until_ms: u64, now: u64) {
+    match io(.FieldTake) {
+        .Field(found) => match move found {
+            .Busy => {
+                if now < until_ms {
+                    app.watch = .Some(move watch)
+                    return
+                }
+                app_report(io, move watch, .None)
+            },
+            .Caret { before, selected, after } => {
+                let text = app_whole_words(before, selected, after, app_reach(watch))
+                app_report(io, move watch, .Some(text))
+            },
+            _ => app_report(io, move watch, .None),
+        },
+        _ => app_report(io, move watch, .None),
+    }
+}
 priv fn app_watch(io: DeskCall -> DeskReply, mut app: App) {
     let .Some(taken) = std.mem.replace(mut app.watch, .None) else { return }
     let watch = taken
     let now = app_num(io, .Now)
+    if watch.stage is .Reading { until_ms } {
+        app_read_back(io, mut app, move watch, until_ms, now)
+        return
+    }
     if now >= watch.until_ms || app_num(io, .Foreground) != watch.hwnd {
-        app_report(io, move watch)
+        app_finish(io, mut app, move watch)
         return
     }
     match watch.stage {
@@ -108,7 +192,7 @@ priv fn app_watch(io: DeskCall -> DeskReply, mut app: App) {
                 _ => {},
             }
         },
-        .Typing => {},
+        .Typing | .Reading { .. } => {},
         .Clicked { since_ms } => {
             if app_flag(io, .KeyDown { vk: APP_VK_LBUTTON }) {
                 watch.stage = .Clicked { since_ms: now }
@@ -122,28 +206,24 @@ priv fn app_watch(io: DeskCall -> DeskReply, mut app: App) {
                 .Field(found) => match move found {
                     .Busy => {
                         if now >= until_ms {
-                            app_report(io, move watch)
+                            app_finish(io, mut app, move watch)
                             return
                         }
                     },
                     .Caret { before, selected, after } => {
                         let inside = watch.line.place(before, selected, after)
-                        // Typing over a selection that reaches outside would go unseen.
-                        if !watch.terminal && !inside && !selected.is_empty() {
-                            app_report(io, move watch)
-                            return
-                        }
+                        watch.blind = watch.blind || (!watch.terminal && !inside && !selected.is_empty())
                         watch.stage = .Typing
                     },
                     .NoCaret => {
                         if !watch.terminal {
-                            app_report(io, move watch)
+                            app_finish(io, mut app, move watch)
                             return
                         }
                         watch.stage = .Typing
                     },
                     .Clear | .Gone => {
-                        app_report(io, move watch)
+                        app_finish(io, mut app, move watch)
                         return
                     },
                 },
@@ -157,24 +237,31 @@ priv fn app_watch(io: DeskCall -> DeskReply, mut app: App) {
 priv fn app_watch_click(io: DeskCall -> DeskReply, mut app: App, other_button: bool) {
     let .Some(taken) = std.mem.replace(mut app.watch, .None) else { return }
     let watch = taken
-    // Other buttons open menus and paste.
-    if other_button || watch.stage is .Checking {
-        app_report(io, move watch)
+    if watch.stage is .Checking {
+        app_disarm(io, move watch)
         return
     }
-    watch.stage = .Clicked { since_ms: app_num(io, .Now) }
+    if !(watch.stage is .Reading) {
+        watch.blind = watch.blind || other_button
+        if !watch.blind {
+            watch.stage = .Clicked { since_ms: app_num(io, .Now) }
+        }
+    }
     app.watch = .Some(move watch)
 }
 
-/// Follows one key while keys are followed; otherwise it is not looked at.
 priv fn app_watch_key(io: DeskCall -> DeskReply, mut app: App, event: KeyEvent) {
     if event.injected_by_us {
         return
     }
     let .Some(taken) = std.mem.replace(mut app.watch, .None) else { return }
     let watch = taken
+    if watch.stage is .Reading {
+        app.watch = .Some(move watch)
+        return
+    }
     if app_num(io, .Foreground) != watch.hwnd {
-        app_report(io, move watch)
+        app_finish(io, mut app, move watch)
         return
     }
     let step = watch.line.step(event)
@@ -182,24 +269,28 @@ priv fn app_watch_key(io: DeskCall -> DeskReply, mut app: App, event: KeyEvent) 
         app.watch = .Some(move watch)
         return
     }
-    // Typed before the control or the cursor is known.
-    if !(watch.stage is .Typing) || step == .Unsure {
+    if watch.stage is .Checking {
         app_disarm(io, move watch)
         return
     }
     if step == .Done {
-        app_report(io, move watch)
+        app_finish(io, mut app, move watch)
         return
     }
-    if step == .Outside {
-        // The cursor may have come back.
+    if !watch.blind {
+        app_follow(io, mut watch, event, step)
+    }
+    app.watch = .Some(move watch)
+}
+
+priv fn app_follow(io: DeskCall -> DeskReply, mut watch: Watch, event: KeyEvent, step: TypedStep) {
+    if !(watch.stage is .Typing) || step == .Unsure {
+        watch.blind = true
+        watch.stage = .Typing
+    } else if step == .Outside {
         watch.stage = .Clicked { since_ms: app_num(io, .Now) }
     } else if step == .Char {
         let c = app_num(io, .KeyChar { vk: event.vk, scan: event.scan, shift: watch.line.shift })
-        if c == 0 || !watch.line.put(c) {
-            app_disarm(io, move watch)
-            return
-        }
+        watch.blind = c == 0 || !watch.line.put(c)
     }
-    app.watch = .Some(move watch)
 }

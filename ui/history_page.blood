@@ -1,0 +1,74 @@
+namespace pippo
+
+priv const UI_ROWS: u64 = 100
+
+pub fn ui_history_page(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>, now_ms: u64) {
+    ui_section(mut v, "past", "Past dictations", UI_S, t) { mut v =>
+        ui_search(mut v, "Search dictations", m.query, t) { move text => .Search(text) }
+        let found = m.history.search(m.query)
+        if found.is_empty() {
+            ui_text(mut v, "none", ui_history_empty(m), .Fill, ui_prose(), t.muted)
+        } else {
+            ui_history_list(mut v, m, found, t, now_ms)
+        }
+        if found.len() > UI_ROWS {
+            ui_text(mut v, "more", "Showing the newest $UI_ROWS. Search to find older ones.", .Fill, ui_small(), t.muted)
+        }
+    }
+}
+
+priv fn ui_history_empty(m: UiModel) -> str {
+    if !m.history.entries.is_empty() {
+        "No dictations match"
+    } else if m.settings.history == .Off {
+        "History is off, so new dictations are not kept"
+    } else {
+        "No dictations yet"
+    }
+}
+
+priv fn ui_history_list(mut v: ui.View<UiMsg>, m: UiModel, found: Vec<u64>, t: UiTheme, now_ms: u64) {
+    ui_card(mut v, "entries", t) { mut v =>
+        let drawn: u64 = 0
+        let row = m.history.entries.len()
+        while row > 0 && drawn < found.len() && drawn < UI_ROWS {
+            row -= 1
+            if m.history.entries[row].id != found[drawn] {
+                continue
+            }
+            if drawn > 0 {
+                ui_hline(mut v, "rule-${found[drawn]}", t.line)
+            }
+            drawn += 1
+            ui_past_row(m, mut v, m.history.entries[row], t, now_ms)
+        }
+    }
+}
+
+priv fn ui_past_row(m: UiModel, mut v: ui.View<UiMsg>, entry: HistoryEntry, t: UiTheme, now_ms: u64) {
+    let id = entry.id
+    // The rows under a deleted one move up; while searching they change at once.
+    let style = v.style(ui.Style { animate: m.query.is_empty(), transition: .Curve(motion.SWIFT.enter) })
+    v.row("entry-$id", ui.Box { style, gap: UI_M, pad: ui.Insets.xy(0.0, UI_M) }) { mut v =>
+        v.col("copy", ui.Box { gap: UI_XS }) { mut v =>
+            ui_text(mut v, "text", entry.text, .Fill, ui_prose(), t.text)
+            let facts: Vec<str> = []
+            if !entry.app.is_empty() {
+                facts.push(entry.app.clone())
+            }
+            let language = speech_language_name(m.models, entry.language)
+            if !language.is_empty() {
+                facts.push(language)
+            }
+            facts.push(if m.rehearing == id { "Transcribing…" } else { ui_age(entry.at_ms, now_ms) })
+            ui_text(mut v, "facts", std.text.join(facts, " · "), .Fill, ui_small(), t.muted)
+        }
+        v.row("actions", ui.Box { w: .Hug }) { mut v =>
+            if !entry.clip.is_empty() {
+                ui_icon_button(mut v, "again", .RotateClockwise, "Transcribe again", t, .Rehear(id))
+            }
+            ui_icon_button(mut v, "copy", .Copy, "Copy", t, .Copy(id))
+            ui_icon_button(mut v, "delete", .Trash, "Delete", t, .Delete(id))
+        }
+    }
+}

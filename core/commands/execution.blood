@@ -1,0 +1,263 @@
+namespace pippo
+
+priv struct CommandRun {
+    out: Vec<std.text.Char> = []
+    at: u64 = 0
+    after: bool = false
+    tight: bool = false
+    shout: bool = false
+    locked: u64 = 0
+    caps: Vec<u64> = []
+    mixed: bool = false
+}
+
+priv fn command_has_capitals(chars: Vec<std.text.Char>) -> bool {
+    for c in chars {
+        if std.text.lower_char(c) != c {
+            return true
+        }
+    }
+    false
+}
+
+priv fn command_lacks_text(run: CommandRun, chars: Vec<std.text.Char>, command: FoundCommand) -> bool {
+    let edits_text = match command.kind {
+        CommandKind.DropSentence | CommandKind.DropWord | CommandKind.Uppercase | CommandKind.Lowercase | CommandKind.NoSpace | CommandKind.Wrap => true,
+        _ => false,
+    }
+    edits_text && command_only_marks(run.out, 0, run.out.len()) && command_only_marks(chars, run.at, command.from)
+}
+
+priv fn command_starts_capital(run: CommandRun) -> bool {
+    run.mixed && (run.out.is_empty() || run.out[run.out.len() - 1] == '\n' || command_text_ends_sentence(run.out, run.out.len()) || command_text_is_bulleted(run.out))
+}
+
+priv fn command_needs_space(run: CommandRun, chars: Vec<std.text.Char>, from: u64) -> bool {
+    let next = chars[from]
+    !run.tight && !run.out.is_empty() && run.out[run.out.len() - 1] != '\n' && next != '\n' && !proc_is_space(next) && !command_is_mark(next) && !command_is_closer_at(chars, from)
+}
+
+priv fn command_copy_text(mut run: CommandRun, chars: Vec<std.text.Char>, to: u64) {
+    let from = run.at
+    if from >= to {
+        return
+    }
+    let capital = false
+    if run.after {
+        capital = command_starts_capital(run)
+        if command_needs_space(run, chars, from) {
+            run.out.push(std.text.Char(' '))
+        }
+    }
+    let shouted = false
+    for i in from..to {
+        let c = chars[i]
+        if run.shout {
+            if command_is_word(c) {
+                run.out.push(std.text.upper_char(c))
+                shouted = true
+                capital = false
+                continue
+            }
+            run.shout = !shouted
+        }
+        if capital && command_is_word(c) {
+            run.out.push(std.text.upper_char(c))
+            capital = false
+        } else {
+            run.out.push(c)
+        }
+    }
+    run.shout = false
+    run.after = false
+    run.tight = false
+}
+
+priv fn command_keep_literal(mut run: CommandRun, chars: Vec<std.text.Char>, command: FoundCommand) {
+    if run.after {
+        command_text_space(mut run.out, run.tight)
+    }
+    if std.text.lower_char(chars[command.from]) != chars[command.from] {
+        run.out.push(std.text.upper_char(chars[run.at]))
+        run.at += 1
+    }
+    run.after = false
+}
+
+priv fn command_consume(mut run: CommandRun, chars: Vec<std.text.Char>) {
+    run.at = command_skip(chars, run.at, true)
+}
+
+priv fn command_consume_sign(mut run: CommandRun, chars: Vec<std.text.Char>) {
+    if !command_only_marks(chars, run.at, chars.len()) {
+        command_consume(mut run, chars)
+    }
+}
+
+priv fn command_new_lines(mut run: CommandRun, chars: Vec<std.text.Char>, count: u64) {
+    command_text_break(mut run.out, count, run.locked)
+    command_consume(mut run, chars)
+}
+
+priv fn command_bullet(mut run: CommandRun, chars: Vec<std.text.Char>, written: str) {
+    command_text_strip(mut run.out, ",;", run.locked)
+    if !run.out.is_empty() && run.out[run.out.len() - 1] != '\n' {
+        run.out.push(std.text.Char('\n'))
+    }
+    command_text_put(mut run.out, written)
+    run.tight = true
+    command_consume(mut run, chars)
+}
+
+priv fn command_delete(mut run: CommandRun, chars: Vec<std.text.Char>, kind: CommandKind) {
+    if kind == CommandKind.DropWord {
+        command_text_drop_word(mut run.out)
+    } else {
+        command_text_drop_sentence(mut run.out)
+    }
+    run.tight = false
+    command_consume(mut run, chars)
+}
+
+priv fn command_recase(mut run: CommandRun, chars: Vec<std.text.Char>, upper: bool) {
+    command_text_recase_sentence(mut run.out, upper)
+    run.tight = false
+    command_consume(mut run, chars)
+}
+
+priv fn command_no_space(mut run: CommandRun, chars: Vec<std.text.Char>) {
+    command_text_strip(mut run.out, ",", run.locked)
+    run.tight = true
+    command_consume(mut run, chars)
+}
+
+priv fn command_wrap(mut run: CommandRun, chars: Vec<std.text.Char>, marks: str) {
+    command_text_strip(mut run.out, ",", run.locked)
+    command_text_wrap_sentence(mut run.out, marks)
+    run.tight = false
+    command_consume(mut run, chars)
+}
+
+priv fn command_all_caps(mut run: CommandRun, chars: Vec<std.text.Char>) {
+    run.shout = true
+    run.tight = false
+    command_consume(mut run, chars)
+}
+
+priv fn command_punctuate(mut run: CommandRun, chars: Vec<std.text.Char>, written: str) {
+    command_text_strip(mut run.out, ",.!?;:", run.locked)
+    command_text_put(mut run.out, written)
+    run.tight = false
+    command_consume(mut run, chars)
+}
+
+priv fn command_attach(mut run: CommandRun, chars: Vec<std.text.Char>, written: str, joins_next: bool) {
+    command_text_strip(mut run.out, ",.;", run.locked)
+    command_text_put(mut run.out, written)
+    run.tight = joins_next
+    command_consume_sign(mut run, chars)
+}
+
+priv fn command_symbol(mut run: CommandRun, chars: Vec<std.text.Char>, written: str, is_face: bool) {
+    command_text_strip(mut run.out, ",", run.locked)
+    command_text_space(mut run.out, run.tight)
+    command_text_put(mut run.out, written)
+    run.tight = false
+    if is_face {
+        command_consume(mut run, chars)
+    } else {
+        command_consume_sign(mut run, chars)
+    }
+}
+
+priv fn command_prefix(mut run: CommandRun, chars: Vec<std.text.Char>, written: str) {
+    command_text_strip(mut run.out, ",", run.locked)
+    command_text_space(mut run.out, run.tight)
+    command_text_put(mut run.out, written)
+    run.tight = true
+    run.at = command_skip(chars, run.at, false)
+}
+
+priv fn command_open(mut run: CommandRun, chars: Vec<std.text.Char>, entry: CommandPhrase) {
+    if entry.pair == CommandPair.Caps {
+        run.caps.push(run.out.len())
+        run.tight = false
+    } else {
+        command_text_space(mut run.out, run.tight)
+        command_text_put(mut run.out, entry.written)
+        run.tight = true
+    }
+    command_consume(mut run, chars)
+}
+
+priv fn command_close_caps(mut run: CommandRun) {
+    if (try run.caps.pop()).ok() is .Some(from) {
+        command_text_title(mut run.out, from)
+    }
+}
+
+priv fn command_close(mut run: CommandRun, chars: Vec<std.text.Char>, entry: CommandPhrase) {
+    command_text_strip(mut run.out, ",", run.locked)
+    run.tight = false
+    if entry.pair == CommandPair.Caps {
+        command_close_caps(mut run)
+        return
+    }
+    let ended = command_text_ends_sentence(run.out, run.out.len())
+    command_text_put(mut run.out, entry.written)
+    if ended && run.at < chars.len() && chars[run.at] == '.' {
+        run.at += 1
+    }
+}
+
+priv fn command_lock(mut run: CommandRun, kind: CommandKind) {
+    if kind != CommandKind.Open && kind != CommandKind.Close {
+        run.locked = if kind == CommandKind.Punctuation { run.out.len() } else { std.num.min(run.locked, run.out.len()) }
+    }
+}
+
+priv fn command_perform(mut run: CommandRun, chars: Vec<std.text.Char>, kind: CommandKind, entry: CommandPhrase) {
+    command_text_trim(mut run.out)
+    run.after = true
+    match kind {
+        CommandKind.NewLine => command_new_lines(mut run, chars, 1),
+        CommandKind.NewParagraph => command_new_lines(mut run, chars, 2),
+        CommandKind.Bullet => command_bullet(mut run, chars, entry.written),
+        CommandKind.Scratch | CommandKind.DropSentence | CommandKind.DropWord => command_delete(mut run, chars, kind),
+        CommandKind.Uppercase | CommandKind.Lowercase => command_recase(mut run, chars, kind == CommandKind.Uppercase),
+        CommandKind.NoSpace => command_no_space(mut run, chars),
+        CommandKind.Wrap => command_wrap(mut run, chars, entry.written),
+        CommandKind.AllCaps => command_all_caps(mut run, chars),
+        CommandKind.Punctuation => command_punctuate(mut run, chars, entry.written),
+        CommandKind.Joiner | CommandKind.Suffix => command_attach(mut run, chars, entry.written, kind == CommandKind.Joiner),
+        CommandKind.SpacedSymbol | CommandKind.Face => command_symbol(mut run, chars, entry.written, kind == CommandKind.Face),
+        CommandKind.Prefix => command_prefix(mut run, chars, entry.written),
+        CommandKind.Open => command_open(mut run, chars, entry),
+        CommandKind.Close => command_close(mut run, chars, entry),
+        CommandKind.Literal => {},
+    }
+    command_lock(mut run, kind)
+}
+
+pub fn command_execute(chars: Vec<std.text.Char>, found: Vec<FoundCommand>, table: Vec<CommandPhrase>) -> Option<str> {
+    let run = CommandRun { mixed: command_has_capitals(chars) }
+    let applied = false
+    for command in found {
+        if command_lacks_text(run, chars, command) {
+            continue
+        }
+        command_copy_text(mut run, chars, command.from)
+        applied = true
+        run.at = command.to
+        if command.kind == CommandKind.Literal {
+            command_keep_literal(mut run, chars, command)
+        } else {
+            command_perform(mut run, chars, command.kind, table[command.entry])
+        }
+    }
+    if !applied {
+        return .None
+    }
+    command_copy_text(mut run, chars, chars.len())
+    .Some(command_text_string(run.out))
+}

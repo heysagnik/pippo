@@ -16,6 +16,8 @@ pub struct Processing {
     pub bengali_letters: bool = true
     /// The other languages to write in English letters, a `letters_bit` each.
     pub letters: u32 = 0
+    pub commands: bool = true
+    pub numbers: bool = true
 }
 
 /// Languages written in their own script unless asked otherwise. A setting keeps
@@ -60,6 +62,33 @@ priv struct Rule {
 /// The word replacements read from a vocabulary file.
 pub struct Vocabulary {
     priv rules: Vec<Rule>
+    priv found: std.Map<str, u64>
+    priv sizes: Vec<u64>
+}
+
+priv fn proc_index(move rules: Vec<Rule>) -> Vocabulary {
+    let found: std.Map<str, u64> = std.Map.new()
+    let sizes: Vec<u64> = []
+    for at in 0u64..rules.len() {
+        let size = rules[at].heard.len()
+        let key = proc_key(rules[at].heard, 0, size)
+        if found.get_view_str(key) is .None {
+            let _ = found.insert(key, at)
+        }
+        if !sizes.contains(size) {
+            sizes.push(size)
+        }
+    }
+    sizes.sort_by({ a, b => b.cmp(a) })
+    Vocabulary { rules, found, sizes }
+}
+
+priv fn proc_key(chars: Vec<std.text.Char>, from: u64, to: u64) -> str {
+    let out = ""
+    for at in from..to {
+        std.text.push_char(mut out, std.text.lower_char(chars[at]))
+    }
+    out
 }
 
 /// One entry per line: `heard => written` replaces (nothing after the arrow
@@ -89,7 +118,7 @@ pub fn Vocabulary.parse(file: str) -> Vocabulary {
     for term in move terms {
         replacements.push(term)
     }
-    Vocabulary { rules: replacements }
+    proc_index(move replacements)
 }
 
 /// The steps that make sense for text in `language`. Cleanup knows English only:
@@ -124,7 +153,7 @@ pub fn Processing.apply(p: Processing, vocabulary: Vocabulary, text: str) -> str
         }
         chars = proc_chars(joined)
     }
-    chars = proc_replace(chars, vocabulary.rules)
+    chars = proc_replace(chars, vocabulary)
     if p.lowercase {
         for c in mut chars {
             c = std.text.lower_char(c)
@@ -259,33 +288,22 @@ priv fn proc_drop_fillers(chars: Vec<std.text.Char>) -> Vec<std.text.Char> {
 
 /// Whole-phrase matches of every rule at once: the longest wins, then the
 /// leftmost, then the earlier rule. Output is never matched again.
-priv fn proc_replace(chars: Vec<std.text.Char>, rules: Vec<Rule>) -> Vec<std.text.Char> {
+priv fn proc_replace(chars: Vec<std.text.Char>, vocabulary: Vocabulary) -> Vec<std.text.Char> {
     let cuts: Vec<Cut> = []
     let taken = Vec.filled<bool>(chars.len(), false)
-    let longest: u64 = 0
-    for rule in rules {
-        longest = std.num.max(longest, rule.heard.len())
-    }
-    let size = longest
-    while size > 0 {
+    for size in vocabulary.sizes {
         let from: u64 = 0
         while from + size <= chars.len() {
             let to = from + size
             let whole = (from == 0 || !proc_is_word(chars[from - 1])) && (to == chars.len() || !proc_is_word(chars[to]))
-            if whole && !taken[from] && !taken[to - 1] {
-                for rule in rules {
-                    if proc_same(chars, from, to, rule.heard) {
-                        for i in from..to {
-                            taken[i] = true
-                        }
-                        cuts.push(Cut { from, to, written: rule.written.clone() })
-                        break
-                    }
+            if whole && !taken[from] && !taken[to - 1] && vocabulary.found.get_view_str(proc_key(chars, from, to)) is .Some(rule) {
+                for i in from..to {
+                    taken[i] = true
                 }
+                cuts.push(Cut { from, to, written: vocabulary.rules[rule].written.clone() })
             }
             from += 1
         }
-        size -= 1
     }
     cuts.sort_by({ a, b => a.from.cmp(b.from) })
     proc_splice(chars, cuts)

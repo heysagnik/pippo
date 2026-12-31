@@ -1,6 +1,7 @@
 // The keyboard and mouse hooks, and the keys pippo types itself.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <stdlib.h>
 
 #include "host.h"
 #include "internal.h"
@@ -11,12 +12,54 @@
 
 static HHOOK key_hook, mouse_hook;
 static volatile LONG mouse_count, other_count, mask_vk, capturing, taking_escape;
-static volatile LONG bound_vk[2], bound_modifiers[2];
+enum { SLOT_COUNT = 3, INPUT_BATCH = 64 };
+static volatile LONG bound_vk[SLOT_COUNT], bound_modifiers[SLOT_COUNT];
 static volatile LONG taken[256]; // keys down that the focused app was not told about
 static int fake_ctrl; // the Left Ctrl that is down came with AltGr
 static SRWLOCK queue_lock = SRWLOCK_INIT;
 static PippoKey queue[QUEUE];
 static uint32_t queue_head, queue_len, queue_lost;
+
+static DWORD click_at;
+static POINT click_point, double_point;
+static int doubling;
+static volatile LONG double_click;
+
+static int own_window_in_front(void) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return pid == GetCurrentProcessId();
+}
+
+static void watch_double_click(WPARAM event, const MSLLHOOKSTRUCT *mouse) {
+    if (event == WM_LBUTTONDOWN) {
+        int again = click_at && mouse->time - click_at <= GetDoubleClickTime() &&
+                    abs(mouse->pt.x - click_point.x) <= GetSystemMetrics(SM_CXDOUBLECLK) &&
+                    abs(mouse->pt.y - click_point.y) <= GetSystemMetrics(SM_CYDOUBLECLK);
+        doubling = again && own_window_in_front();
+        click_at = again ? 0 : mouse->time;
+        click_point = mouse->pt;
+    } else if (event == WM_LBUTTONUP && doubling) {
+        doubling = 0;
+        AcquireSRWLockExclusive(&queue_lock);
+        double_point = mouse->pt;
+        ReleaseSRWLockExclusive(&queue_lock);
+        InterlockedExchange(&double_click, 1);
+    }
+}
+
+uint32_t pippo_host_take_double_click(int32_t *x, int32_t *y) {
+    if (!InterlockedExchange(&double_click, 0)) return 0;
+    AcquireSRWLockShared(&queue_lock);
+    POINT at = double_point;
+    ReleaseSRWLockShared(&queue_lock);
+    HWND window = GetForegroundWindow();
+    UINT dpi = GetDpiForWindow(window);
+    if (!dpi || !ScreenToClient(window, &at)) return 0;
+    *x = MulDiv(at.x, 96, (int)dpi);
+    *y = MulDiv(at.y, 96, (int)dpi);
+    return 1;
+}
 
 static void push_key(const PippoKey *k) {
     AcquireSRWLockExclusive(&queue_lock);
@@ -88,7 +131,7 @@ static void mask_chord(DWORD vk) {
     LONG bit = modifier_bit(vk);
     if (!bit || is_down((int)vk)) return;
     LONG held = modifiers_down() | bit;
-    for (int slot = 0; slot < 2; slot++)
+    for (int slot = 0; slot < SLOT_COUNT; slot++)
         if (!bound_vk[slot] && bound_modifiers[slot] == held) {
             send_mask();
             return;
@@ -107,8 +150,8 @@ static int take(const PippoKey *k) {
         LONG held = modifiers_down();
         if (!(vk == VK_ESCAPE && taking_escape && !held)) {
             int slot = 0;
-            while (slot < 2 && ((LONG)vk != bound_vk[slot] || held != bound_modifiers[slot])) slot++;
-            if (slot == 2) return 0;
+            while (slot < SLOT_COUNT && ((LONG)vk != bound_vk[slot] || held != bound_modifiers[slot])) slot++;
+            if (slot == SLOT_COUNT) return 0;
             if (held & 2) send_mask(); // Alt would seem pressed alone and open a menu
         }
     }
@@ -154,6 +197,7 @@ static LRESULT CALLBACK mouse_proc(int code, WPARAM wp, LPARAM lp) {
         InterlockedIncrement(&mouse_count);
         if (wp != WM_LBUTTONDOWN) InterlockedIncrement(&other_count);
     }
+    if (code == HC_ACTION) watch_double_click(wp, (const MSLLHOOKSTRUCT *)lp);
     return CallNextHookEx(NULL, code, wp, lp);
 }
 
@@ -164,8 +208,9 @@ uint32_t pippo_host_other_presses(void) { return (uint32_t)InterlockedCompareExc
 void pippo_host_arm_mask(uint32_t vk) { InterlockedExchange(&mask_vk, (LONG)vk); }
 
 void pippo_host_bind(uint32_t slot, uint32_t vk, uint32_t modifiers) {
-    InterlockedExchange(&bound_modifiers[slot & 1], (LONG)modifiers);
-    InterlockedExchange(&bound_vk[slot & 1], (LONG)vk);
+    if (slot >= SLOT_COUNT) return;
+    InterlockedExchange(&bound_modifiers[slot], (LONG)modifiers);
+    InterlockedExchange(&bound_vk[slot], (LONG)vk);
 }
 
 void pippo_host_take_escape(uint32_t on) { InterlockedExchange(&taking_escape, on != 0); }
@@ -223,4 +268,32 @@ int32_t pippo_host_send_paste(void) {
         SendInput(own_ctrl ? 2 : 1, up, sizeof(INPUT));
     }
     return 1;
+}
+
+void pippo_host_select_all(void) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    if (pid != GetCurrentProcessId() || pippo_host_modifiers_held()) return;
+    INPUT in[4] = {
+        key_input(VK_CONTROL, 0, 0),
+        key_input('A', 0, 0),
+        key_input('A', 0, KEYEVENTF_KEYUP),
+        key_input(VK_CONTROL, 0, KEYEVENTF_KEYUP),
+    };
+    SendInput(4, in, sizeof(INPUT));
+}
+
+int32_t pippo_host_send_backspaces(uint32_t count) {
+    if (pippo_host_key_down(VK_CONTROL) || pippo_host_modifiers_held()) return 1;
+    WORD scan = (WORD)MapVirtualKeyW(VK_BACK, MAPVK_VK_TO_VSC);
+    INPUT in[INPUT_BATCH];
+    while (count) {
+        UINT n = 0;
+        for (; count && n < INPUT_BATCH; count--) {
+            in[n++] = key_input(VK_BACK, scan, 0);
+            in[n++] = key_input(VK_BACK, scan, KEYEVENTF_KEYUP);
+        }
+        if (SendInput(n, in, sizeof(INPUT)) != n) return 2;
+    }
+    return 0;
 }

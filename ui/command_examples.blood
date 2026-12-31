@@ -1,0 +1,109 @@
+namespace pippo
+
+priv const UI_CHIP_LETTERS: u64 = 8
+
+pub fn ui_command_short(row: UiSay) -> bool { row.does.len() <= UI_CHIP_LETTERS }
+
+pub fn ui_command_chip(row: UiSay) -> str {
+    if ui_command_short(row) {
+        return row.does.clone()
+    }
+    let sign = match row.say {
+        "new line" => "↵",
+        "new paragraph" => "¶",
+        "new bullet" => "•",
+        "scratch that" => "⌫",
+        "delete last sentence" => "⌫",
+        "delete last word" => "⌫",
+        "backspace" => "⌫",
+        "uppercase that" => "AA",
+        "lowercase that" => "aa",
+        "put that in quotes" => "“ ”",
+        "put that in brackets" => "( )",
+        "all caps" => "ABC",
+        "no space" => "ab",
+        "caps on, caps off" => "Ab Cd",
+        _ => "✓",
+    }
+    sign.clone()
+}
+
+pub fn ui_command_summary(does: str) -> str {
+    for first in does.split(". ") {
+        return first.clone()
+    }
+    does.clone()
+}
+
+priv fn ui_first_of(listed: str) -> str {
+    for first in listed.split(", ") {
+        return first.clone()
+    }
+    listed.clone()
+}
+
+priv fn ui_capitalised(say: str) -> str {
+    "${std.text.ascii_upper_str(say[0..1].clone())}${say[1..say.len()].clone()}"
+}
+
+priv fn ui_paired_sample(say: str) -> str {
+    let words: Vec<str> = []
+    for word in say.split(", ") {
+        words.push(word.clone())
+    }
+    "She said, ${words[0]}, hello there, ${words[words.len() - 1]}."
+}
+
+pub fn ui_command_sample(tab: str, row: UiSay) -> str {
+    if tab == "Fixes" {
+        return row.say.clone()
+    }
+    if tab == "Maths" {
+        return "5 ${ui_first_of(row.say)} 2"
+    }
+    if tab == "Brackets" {
+        return ui_paired_sample(row.say)
+    }
+    let say = row.say
+    if tab == "Punctuation" {
+        return "Really, $say"
+    }
+    match say {
+        "new line" => "Hello, $say, world.",
+        "new paragraph" => "Hello, $say, world.",
+        "new bullet" => "Buy, $say, milk, $say, eggs.",
+        "scratch that" => "See you at five. No, wait. ${ui_capitalised(say)}.",
+        "delete last sentence" => "See you at five. No, wait. ${ui_capitalised(say)}.",
+        "delete last word" => "See you tomorrow, $say.",
+        "backspace" => "${ui_capitalised(say)}.",
+        "uppercase that" => "Read this. ${ui_capitalised(say)}.",
+        "lowercase that" => "Read This. ${ui_capitalised(say)}.",
+        "put that in quotes" => "Well done. ${ui_capitalised(say)}.",
+        "put that in brackets" => "Well done. ${ui_capitalised(say)}.",
+        "all caps" => "This is, $say, big news.",
+        "no space" => "Pay, $say, pal.",
+        "dollar sign" => "It costs, $say, 5.",
+        "hashtag sign" => "Trending, $say, news.",
+        "percent sign" => "Save 50, $say.",
+        "degree sign" => "It is 30, $say.",
+        "ellipsis" => "Wait, $say",
+        "smiley face" => "Nice one, $say.",
+        "frowny face" => "Oh no, $say.",
+        "winky face" => "Sure, $say.",
+        _ => "this, $say, that",
+    }
+}
+
+pub fn ui_command_result(m: UiModel, sample: str) -> str {
+    let processing = m.settings.output
+    processing.commands = true
+    processing.numbers = true
+    let lists = OutputLists { vocabulary: Vocabulary.parse(""), aliases: [], snippets: [] }
+    let heard = output_apply(processing, "en", lists, sample)
+    if !heard.amends.is_empty() {
+        return "(changes the last paste)"
+    }
+    output_trim(heard.text)
+}
+
+pub fn ui_visible_breaks(text: str) -> str { text.replace("\n", "↵\n") }

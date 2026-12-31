@@ -150,6 +150,8 @@ pub fn ui_shortcut(mut v: ui.View<UiMsg>, slot: ShortcutSlot, shortcut: Shortcut
         v.row("keys", ui.Box { style, w: .Hug, h: .Fixed { pt: caps.height }, align: .Center, pad: ui.Insets.xy(caps.inset, 0.0) }) { mut v =>
             ui_text(mut v, "text", "Press keys", .Hug, caps.legend(), t.muted)
         }
+    } else if !listening && shortcut.caps().is_empty() {
+        ui_text(mut v, "keys", "Not set", .Hug, caps.legend(), t.muted)
     } else {
         let labels = if listening { m.recorder_held.clone() } else { shortcut.caps() }
         ui_keycaps(mut v, "keys", labels, caps, ui.clamp01(std.num.max<f32>(pressed, 0.3 * touch.lit)), t)

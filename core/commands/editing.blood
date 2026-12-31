@@ -1,0 +1,148 @@
+namespace pippo
+
+pub fn command_text_put(mut out: Vec<std.text.Char>, written: str) {
+    for c in written.chars() {
+        out.push(c)
+    }
+}
+
+pub fn command_text_string(out: Vec<std.text.Char>) -> str {
+    let joined = ""
+    for c in out {
+        std.text.push_char(mut joined, c)
+    }
+    joined
+}
+
+pub fn command_text_space(mut out: Vec<std.text.Char>, tight: bool) {
+    if !tight && !out.is_empty() && out[out.len() - 1] != '\n' && out[out.len() - 1] != ' ' {
+        out.push(std.text.Char(' '))
+    }
+}
+
+pub fn command_text_trim(mut out: Vec<std.text.Char>) {
+    while !out.is_empty() && proc_is_space(out[out.len() - 1]) {
+        out.truncate(out.len() - 1)
+    }
+}
+
+pub fn command_text_strip(mut out: Vec<std.text.Char>, marks: str, locked: u64) {
+    command_text_trim(mut out)
+    while out.len() > locked {
+        let last = ""
+        std.text.push_char(mut last, out[out.len() - 1])
+        if !marks.contains(last) {
+            break
+        }
+        out.truncate(out.len() - 1)
+        command_text_trim(mut out)
+    }
+}
+
+pub fn command_text_break(mut out: Vec<std.text.Char>, count: u64, locked: u64) {
+    command_text_strip(mut out, ",;", locked)
+    for _ in 0u64..count {
+        out.push(std.text.Char('\n'))
+    }
+}
+
+pub fn command_text_is_bulleted(out: Vec<std.text.Char>) -> bool {
+    let count = out.len()
+    count >= 2 && out[count - 1] == ' ' && out[count - 2] == '-' && (count == 2 || out[count - 3] == '\n')
+}
+
+pub fn command_text_ends_sentence(out: Vec<std.text.Char>, end: u64) -> bool {
+    let at = end
+    while at > 0 && command_is_closer(out[at - 1]) {
+        at -= 1
+    }
+    at > 0 && command_is_sentence_end(out[at - 1])
+}
+
+priv fn command_text_sentence_start(out: Vec<std.text.Char>) -> u64 {
+    let keep = out.len()
+    while keep > 0 && (proc_is_space(out[keep - 1]) || command_is_mark(out[keep - 1]) || command_is_closer(out[keep - 1])) {
+        keep -= 1
+    }
+    while keep > 0 && out[keep - 1] != '\n' && !(keep < out.len() && proc_is_space(out[keep]) && command_text_ends_sentence(out, keep)) {
+        keep -= 1
+    }
+    keep
+}
+
+pub fn command_text_recase_sentence(mut out: Vec<std.text.Char>, upper: bool) {
+    for i in command_text_sentence_start(out)..out.len() {
+        out[i] = if upper { std.text.upper_char(out[i]) } else { std.text.lower_char(out[i]) }
+    }
+}
+
+pub fn command_text_wrap_sentence(mut out: Vec<std.text.Char>, marks: str) {
+    let from = command_text_sentence_start(out)
+    while from < out.len() && std.text.is_whitespace(out[from]) {
+        from += 1
+    }
+    if from + 2 <= out.len() && out[from] == '-' && out[from + 1] == ' ' {
+        from += 2
+    }
+    let to = out.len()
+    while to > from && command_is_mark(out[to - 1]) {
+        to -= 1
+    }
+    let wrapped: Vec<std.text.Char> = []
+    let opened = false
+    for mark in marks.chars() {
+        if !opened {
+            for i in 0u64..from {
+                wrapped.push(out[i])
+            }
+            wrapped.push(mark)
+            for i in from..to {
+                wrapped.push(out[i])
+            }
+            opened = true
+        } else {
+            wrapped.push(mark)
+        }
+    }
+    for i in to..out.len() {
+        wrapped.push(out[i])
+    }
+    out = move wrapped
+}
+
+pub fn command_text_drop_sentence(mut out: Vec<std.text.Char>) {
+    if !out.is_empty() && out[out.len() - 1] == '\n' {
+        while !out.is_empty() && out[out.len() - 1] == '\n' {
+            out.truncate(out.len() - 1)
+        }
+        return
+    }
+    out.truncate(command_text_sentence_start(out))
+    command_text_trim(mut out)
+}
+
+pub fn command_text_drop_word(mut out: Vec<std.text.Char>) {
+    let ending = std.text.Char(' ')
+    while !out.is_empty() && (proc_is_space(out[out.len() - 1]) || command_is_mark(out[out.len() - 1])) {
+        let c = out[out.len() - 1]
+        if command_is_sentence_end(c) {
+            ending = c
+        }
+        out.truncate(out.len() - 1)
+    }
+    while !out.is_empty() && !std.text.is_whitespace(out[out.len() - 1]) {
+        out.truncate(out.len() - 1)
+    }
+    command_text_strip(mut out, ",;:", 0)
+    if ending != ' ' && !out.is_empty() && out[out.len() - 1] != '\n' && !command_is_mark(out[out.len() - 1]) {
+        out.push(ending)
+    }
+}
+
+pub fn command_text_title(mut out: Vec<std.text.Char>, from: u64) {
+    for i in from..out.len() {
+        if i == 0 || std.text.is_whitespace(out[i - 1]) {
+            out[i] = std.text.upper_char(out[i])
+        }
+    }
+}

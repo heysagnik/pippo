@@ -1,7 +1,6 @@
 namespace pippo
 
-// The settings window: the sidebar, and the page it chooses or the settings a
-// search finds.
+// The settings window: the sidebar, and the page it chooses.
 
 pub const UI_WINDOW_W: f32 = 840.0
 pub const UI_WINDOW_H: f32 = 640.0
@@ -36,51 +35,62 @@ pub fn ui_draw(win: UiWin, m: UiModel, mut v: ui.View<UiMsg>, now_ms: u64) {
         }
         v.row("frame", ui.Box { h: .Fill }) { mut v =>
             ui_sidebar(m, t, mut v)
-            ui_page(m, t, mut v)
+            ui_page(m, t, mut v, now_ms)
         }
         let models = ui_opening(mut v, "models-open", m.models_open)
         if models.shown > 0.0 {
             ui_models(m, models, t, mut v)
         }
+        let tidy = ui_opening(mut v, "tidy-open", m.tidy_open)
+        if tidy.shown > 0.0 {
+            ui_tidy(m, tidy, t, mut v)
+        }
         let sounds = ui_opening(mut v, "sounds-open", m.sounds_open)
         if sounds.shown > 0.0 {
             ui_sounds(m, sounds, t, mut v)
         }
-        let past = ui_opening(mut v, "past-open", m.past_open)
-        if past.shown > 0.0 {
-            ui_past(m, past, t, mut v, now_ms)
-        }
     }
 }
 
-priv fn ui_page(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
-    let finding = m.finding()
+priv fn ui_page(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>, now_ms: u64) {
     v.col("page", ui.Box { h: .Fill }) { mut v =>
-        if t.narrow() {
-            // Outside the scroll, which changes with the first letter typed.
-            v.row("search", ui.Box { pad: ui.Insets { left: t.pad(), top: UI_XL, right: t.pad(), bottom: 0.0 } }) { mut v =>
-                ui_search(mut v, "Search settings", m.find, t) { move text => .Find(text) }
-            }
-        }
-        // Named after the page, so that each keeps its own scroll.
-        v.scroll(if finding { "found" } else { "page-${m.page}" }, ui.Box { h: .Fill, pad: ui.Insets.xy(t.pad(), UI_XL) }) { mut v =>
+        v.scroll("page-${m.page}", ui.Box { h: .Fill, pad: ui.Insets.xy(t.pad(), UI_XL) }) { mut v =>
             v.row("middle", ui.Box { justify: .Center }) { mut v =>
                 v.col("column", ui.Box { gap: UI_XL, max_w: UI_COLUMN }) { mut v =>
                     if !m.error.is_empty() {
                         ui_text(mut v, "error", m.error, .Fill, ui_body(), t.danger)
                     }
-                    if finding {
-                        ui_found_page(m, t, mut v)
-                    } else {
-                        ui_head(mut v, ui_page_name(m.page), ui_page_about(m.page), t)
-                        ui_settings(mut v, ui_page_label(m.page), ui_page_settings(m.page, m), m, t)
-                        if m.page == .Vocabulary {
-                            ui_vocabulary(m, t, mut v)
-                        }
-                    }
+                    ui_head(mut v, ui_page_name(m.page), ui_page_about(m.page), t)
+                    ui_page_body(m, t, mut v, now_ms)
                 }
             }
         }
+    }
+}
+
+priv fn ui_page_body(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>, now_ms: u64) {
+    match m.page {
+        .Snippets => ui_snippets_page(m, t, mut v),
+        .Commands => ui_commands_page(m, t, mut v),
+        .Dictionary => {
+            ui_groups(m, t, mut v)
+            ui_vocabulary(m, t, mut v)
+        },
+        .History => {
+            ui_groups(m, t, mut v)
+            ui_history_page(m, t, mut v, now_ms)
+        },
+        .Home => {
+            ui_groups(m, t, mut v)
+            ui_heatmap(mut v, m.usage, m.today, t)
+        },
+        .Intelligence | .Settings => ui_groups(m, t, mut v),
+    }
+}
+
+priv fn ui_groups(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    for group in ui_page_groups(m.page, m) {
+        ui_settings(mut v, group.label, group.settings, m, t)
     }
 }
 
@@ -91,27 +101,10 @@ priv fn ui_head(mut v: ui.View<UiMsg>, title: str, about: str, t: UiTheme) {
     }
 }
 
-/// The settings the search finds, under the names of their pages.
-priv fn ui_found_page(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
-    let count: u64 = 0
-    for page in ui_pages() {
-        count += ui_found(page, m).len()
-    }
-    ui_head(mut v, "Search", if count == 0 { "No setting matches “${m.find.trim()}”" } else if count == 1 { "1 setting" } else { "$count settings" }, t)
-    for page in ui_pages() {
-        let found = ui_found(page, m)
-        if !found.is_empty() {
-            ui_settings(mut v, ui_page_name(page), found, m, t)
-        }
-    }
-}
-
 /// A card of settings, under its label.
 priv fn ui_settings(mut v: ui.View<UiMsg>, label: str, settings: Vec<UiSetting>, m: UiModel, t: UiTheme) {
-    v.col(label, ui.Box { gap: UI_M }) { mut v =>
-        ui_text(mut v, "label", label, .Fill, ui_strong(), t.text)
-        let card = v.style(ui.Style { bg: .Some(t.raised), radius: UI_R_CARD, border_w: 1.0, border: .Some(t.line) })
-        v.col("card", ui.Box { style: card, pad: ui.Insets.xy(t.card_pad(), UI_XS) }) { mut v =>
+    ui_section(mut v, label, label, UI_M, t) { mut v =>
+        ui_card(mut v, "card", t) { mut v =>
             for at in 0..settings.len() {
                 if at > 0 {
                     ui_hline(mut v, "rule-$at", t.line)
@@ -120,4 +113,9 @@ priv fn ui_settings(mut v: ui.View<UiMsg>, label: str, settings: Vec<UiSetting>,
             }
         }
     }
+}
+
+pub fn ui_card(mut v: ui.View<UiMsg>, key: str, t: UiTheme, body: |mut ui.View<UiMsg>| -> ()) {
+    let card = v.style(ui.Style { bg: .Some(t.raised), radius: UI_R_CARD, border_w: 1.0, border: .Some(t.line) })
+    v.col(key, ui.Box { style: card, pad: ui.Insets.xy(t.card_pad(), UI_XS) }) { mut v => body(mut v) }
 }

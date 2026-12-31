@@ -38,6 +38,9 @@ pub enum DeskCall {
     /// Whether a modifier that would change the paste chord is down.
     ModifiersHeld
     SendPaste
+    /// `Flag(false)` when nothing was sent; `Unit` when only some keys were.
+    SendBackspaces { count: u64 }
+    Program { hwnd: u64 }
     Foreground
     Window { hwnd: u64 }
     WindowElevated { hwnd: u64 }
@@ -62,6 +65,7 @@ pub enum DeskCall {
     FieldLook { hwnd: u64 }
     /// Its selection, with up to `reach` characters on each side.
     FieldCaret { reach: u64 }
+    FieldAfter { reach: u64 }
     FieldDrop
     /// The answer to the last of those two.
     FieldTake
@@ -89,6 +93,7 @@ pub enum DeskReply {
     Audio { samples: Vec<f32>, end_ms: u64 }
     Done(Option<AsrDone>)
     Window(PasteWindow)
+    Text(str)
     Field(FieldState)
 }
 

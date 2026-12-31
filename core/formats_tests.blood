@@ -1,0 +1,167 @@
+namespace pippo
+
+priv fn fmt_keeps(text: str) {
+    let got = formats_apply(text)
+    if got != text {
+        dbg(got.clone())
+    }
+    assert got == text
+}
+
+test "numbers" {
+    assert formats_apply("twenty five percent") == "25%"
+    assert formats_apply("Twenty-five per cent.") == "25%."
+    assert formats_apply("one hundred and five") == "105"
+    assert formats_apply("three point five") == "3.5"
+    assert formats_apply("version three point five point one") == "version 3.5.1"
+    assert formats_apply("fifty dollars, please") == "$$50, please"
+    assert formats_apply("two thousand twenty six") == "2026"
+    assert formats_apply("nine hundred and ninety-nine thousand and one") == "999001"
+    assert formats_apply("fifteen hundred") == "1500"
+    assert formats_apply("five percent of ten") == "5% of 10"
+    assert formats_apply("a hundred percent sure") == "100% sure"
+    assert formats_apply("two million dollars") == "$$2 million"
+    assert formats_apply("three point five million dollars") == "$$3.5 million"
+    assert formats_apply("twenty, thirty") == "20, 30"
+}
+
+test "numbers left as words" {
+    fmt_keeps("one of them, no one, zero chance")
+    fmt_keeps("one two three")
+    fmt_keeps("five twenty")
+    fmt_keeps("nineteen ninety nine")
+    fmt_keeps("twenty twenty")
+    fmt_keeps("fifty-fifty")
+    fmt_keeps("nineteen oh five")
+    fmt_keeps("a million thanks")
+    fmt_keeps("one in a million")
+    fmt_keeps("two million people")
+    fmt_keeps("hundred percent sure")
+    fmt_keeps("the million dollar question")
+    fmt_keeps("a million dollar idea")
+    fmt_keeps("five dollars and fifty cents")
+    fmt_keeps("between one hundred and two hundred")
+    fmt_keeps("the twenty first century")
+    fmt_keeps("his thirty-second birthday")
+    fmt_keeps("at one point one of us left")
+}
+
+test "emails" {
+    assert formats_apply("name at example dot com") == "name@example.com"
+    assert formats_apply("Mail john dot doe at gmail dot com.") == "Mail john.doe@gmail.com."
+    assert formats_apply("john underscore doe at example dot co dot in") == "john_doe@example.co.in"
+    assert formats_apply("look at example dot com") == "look at example.com"
+    assert formats_apply("I work at example dot org") == "I work at example.org"
+    assert formats_apply("We are at example dot com") == "We are at example.com"
+}
+
+test "links" {
+    assert formats_apply("example dot com") == "example.com"
+    assert formats_apply("www dot example dot org slash docs") == "www.example.org/docs"
+    assert formats_apply("Go to my-site dot IO slash api-docs, then") == "Go to my-site.io/api-docs, then"
+    fmt_keeps("the dot com boom")
+    fmt_keeps("there is a red dot in the corner")
+    fmt_keeps("put a dot in the box")
+    fmt_keeps("we use dot net")
+    fmt_keeps("connect dot to dot")
+    fmt_keeps("example.com costs $5")
+}
+
+test "punctuation, newlines and non-ASCII" {
+    fmt_keeps("")
+    fmt_keeps("  Hello,\r\n\tworld…  ")
+    fmt_keeps("नमस्ते दुनिया — café 😀")
+    assert formats_apply("“twenty five”\nexample dot com…\n") == "“25”\nexample.com…\n"
+    assert formats_apply("café — fifty dollars 😀") == "café — $$50 😀"
+}
+
+test "a dollar amount has one sign" {
+    let out = formats_apply("fifty dollars")
+    assert out.len() == 3 && out.byte(0) == 36 && out.byte(1) == 53
+}
+
+test "a domain the recognizer already wrote" {
+    assert formats_apply("Send it to john dot doe at gmail.com.") == "Send it to john.doe@gmail.com."
+    assert formats_apply("Visit www.example.org slash docs.") == "Visit www.example.org/docs."
+    assert formats_apply("I bought shoes at amazon.com.") == "I bought shoes at amazon.com."
+    assert formats_apply("Look at gmail.com.") == "Look at gmail.com."
+}
+
+test "email addresses however the recognizer writes them" {
+    assert formats_apply("sagnik sahu @gmail. com.") == "sagniksahu@gmail.com."
+    assert formats_apply("Sagnik Sahoo at gmail dot com") == "sagniksahoo@gmail.com"
+    assert formats_apply("My email is sagnik sahoo at gmail. com.") == "My email is sagniksahoo@gmail.com."
+    assert formats_apply("Send it to sagnik @ gmail.com today.") == "Send it to sagnik@gmail.com today."
+    assert formats_apply("Write to john at gmail dot com.") == "Write to john@gmail.com."
+}
+
+test "sums between two numbers" {
+    assert formats_apply("5 divided by 6.") == "5 ÷ 6."
+    assert formats_apply("32 into five") == "32 × 5"
+    assert formats_apply("32 multiplied into five") == "32 × 5"
+    assert formats_apply("two plus three equals five") == "2 + 3 = 5"
+    assert formats_apply("(32 intu 5") == "(32 × 5"
+    assert formats_apply("Split 100 into 4.") == "Split 100 into 4."
+    assert formats_apply("Turn 5 into 6.") == "Turn 5 into 6."
+    assert formats_apply("Five times a day, come into the room.") == "Five times a day, come into the room."
+}
+
+test "an address whose at was said as the rate" {
+    assert formats_apply("John at the rategmail.com.") == "John@gmail.com."
+    assert formats_apply("john at the rate gmail dot com") == "john@gmail.com"
+    assert formats_apply("Mail john at rate yahoo.com today.") == "Mail john@yahoo.com today."
+    assert formats_apply("John at signgmail.com.") == "John@gmail.com."
+    fmt_keeps("We grew at the rate of five.")
+    fmt_keeps("buy at the rate amazon.com offers")
+}
+
+priv struct Heardmail {
+    heard: str
+    written: str
+}
+
+test "addresses as the installed recognizer and others write them" {
+    for row in [
+        Heardmail { heard: "Ravi at the rate of gmail.com.", written: "Ravi@gmail.com." },
+        Heardmail { heard: "Ruby at the rate of gmail. com.", written: "Ruby@gmail.com." },
+        Heardmail { heard: "My email is Priya Sharma at the rategmail.com.", written: "My email is priyasharma@gmail.com." },
+        Heardmail { heard: "Send it to urgent atgmail.com.", written: "Send it to urgent@gmail.com." },
+        Heardmail { heard: "Kiran underscore das at Outlook.com.", written: "Kiran_das@outlook.com." },
+        Heardmail { heard: "kiran underscore das at outlook dot com", written: "kiran_das@outlook.com" },
+        Heardmail { heard: "anil hyphen roy at hotmail dot com", written: "anil-roy@hotmail.com" },
+        Heardmail { heard: "neha dot verma at yahoo dot co dot in", written: "neha.verma@yahoo.co.in" },
+        Heardmail { heard: "r a v i at gmail dot com", written: "ravi@gmail.com" },
+        Heardmail { heard: "Rohit 99 at gmail.com.", written: "rohit99@gmail.com." },
+        Heardmail { heard: "meera at out look dot com", written: "meera@outlook.com" },
+        Heardmail { heard: "meera at the rate g mail dot com", written: "meera@gmail.com" },
+        Heardmail { heard: "Suresh, at the rate, gmail.com.", written: "Suresh@gmail.com." },
+        Heardmail { heard: "john at gmail. com", written: "john@gmail.com" },
+        Heardmail { heard: "Info at the rate centrics.in.", written: "Info@centrics.in." },
+        Heardmail { heard: "Ravi at sign northwind dot com", written: "Ravi@northwind.com" },
+        Heardmail { heard: "You can reach me at sales at northwind.com.", written: "You can reach me at sales@northwind.com." },
+        Heardmail { heard: "My ID is sonal at the rate Gmail.", written: "My ID is sonal@gmail." },
+        Heardmail { heard: "Add the raid gmail.com", written: "@gmail.com" },
+    ] {
+        assert formats_apply(row.heard) == row.written
+    }
+}
+
+test "a spoken at sign on its own or as a mention" {
+    for said in ["At sign.", "At symbol!", "At the rate.", "At the rate of.", "At the rate off.", "Add the rate.", "Add sign.", "@."] {
+        assert formats_apply(said) == "@"
+    }
+    assert formats_apply("Tag me with at the rate Ravi.") == "Tag me with @Ravi."
+    assert formats_apply("Type at sign then the name.") == "Type @ then the name."
+}
+
+test "speech with at that is not an address" {
+    for said in [
+        "Meet me at the office at five.", "meet me at the office dot your i's", "Look at Google.com.", "Look at Google. com.",
+        "I will be at Outlook by five.", "We are happy with the pace at the rate we are going.", "There is an error at sign in.",
+        "Look at sign number two.", "Meet me at the sign.", "Buy at the rate offered.", "He is good at the rate of learning.",
+        "Shipping is billed at the rate shown on booking.com.", "Read more at the rate my professors site.",
+        "The price at the rate gmail charges is high.", "We grew at the rate of five.",
+    ] {
+        fmt_keeps(said)
+    }
+}

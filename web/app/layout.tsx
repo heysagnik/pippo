@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import './globals.css';
-import { DESCRIPTION, REPO, RELEASES, SITE_URL, TITLE } from './site';
+import { DESCRIPTION, REPO, DOWNLOAD, SITE_URL, TITLE } from './site';
 
 const inter = localFont({ src: './fonts/InterVariable.ttf', variable: '--font-inter', weight: '100 900' });
 
@@ -26,7 +26,7 @@ const app = {
   url: SITE_URL,
   applicationCategory: 'UtilitiesApplication',
   operatingSystem: 'Windows',
-  downloadUrl: RELEASES,
+  downloadUrl: DOWNLOAD,
   license: `${REPO}/blob/main/LICENSE`,
   sameAs: [REPO],
   isAccessibleForFree: true,

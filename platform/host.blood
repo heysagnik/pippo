@@ -23,12 +23,14 @@ pub shareable extern service NativeHost {
     fn dpi() -> u32 = "pippo_host_dpi"
     fn icon(side: u32, mut rgba: [u8]) -> u32 = "pippo_host_icon"
     fn dark_mode() -> u32 = "pippo_host_dark_mode"
+    fn utc_offset_minutes() -> i32 = "pippo_host_utc_offset_minutes"
     fn take_theme() -> u32 = "pippo_host_take_theme"
     fn still() -> u32 = "pippo_host_still"
     fn work_height() -> u32 = "pippo_host_work_height"
     fn alert(utf8: [u8]) = "pippo_host_alert"
     fn open(utf8: [u8]) -> u32 = "pippo_host_open"
     fn exe_dir(mut out: [u8]) -> std.ffi.CSize = "pippo_host_exe_dir"
+    fn font_extract(folder: std.ffi.CStr) -> u32 = "pippo_host_font_extract"
     fn now_ms() -> u64 = "pippo_host_now_ms"
     fn trim() = "pippo_host_trim"
 
@@ -43,6 +45,7 @@ pub shareable extern service NativeHost {
     fn capture(on: u32) = "pippo_host_capture"
     fn modifiers_held() -> u32 = "pippo_host_modifiers_held"
     fn send_paste() -> i32 = "pippo_host_send_paste"
+    fn send_backspaces(count: u32) -> i32 = "pippo_host_send_backspaces"
 
     fn foreground() -> u64 = "pippo_host_foreground"
     fn window_class(hwnd: u64, mut out: [u8]) -> std.ffi.CSize = "pippo_host_window_class"
@@ -52,6 +55,7 @@ pub shareable extern service NativeHost {
 
     fn field_look(hwnd: u64) = "pippo_host_field_look"
     fn field_caret(reach: u32) = "pippo_host_field_caret"
+    fn field_after(reach: u32) = "pippo_host_field_after"
     fn field_drop() = "pippo_host_field_drop"
     fn field_take(mut out: [u8], mut before: std.ffi.CSize, mut selected: std.ffi.CSize) -> u32 = "pippo_host_field_take"
     fn key_char(vk: u32, scan: u32, shift: u32) -> u32 = "pippo_host_key_char"
@@ -85,6 +89,8 @@ pub shareable extern service NativeHost {
     fn at_login() -> u32 = "pippo_host_at_login"
     fn show_listening(on: u32) = "pippo_host_show_listening"
     fn take_listen() -> u32 = "pippo_host_take_listen"
+    fn notice(utf8: [u8]) = "pippo_host_notice"
+    fn take_unlearn() -> u32 = "pippo_host_take_unlearn"
 
     fn mics(mut out: [u8]) -> std.ffi.CSize = "pippo_host_mics"
     fn mic_choose(id: std.ffi.CStr, avoid_bluetooth: u32) = "pippo_host_mic_choose"
@@ -94,6 +100,29 @@ pub shareable extern service NativeHost {
     fn mic_close() = "pippo_host_mic_close"
     fn mic_state() -> i32 = "pippo_host_mic_state"
     fn mic_read(mut out: [f32], mut end_ms: u64) -> std.ffi.CSize = "pippo_host_mic_read"
+
+    fn take_double_click(mut x: i32, mut y: i32) -> u32 = "pippo_host_take_double_click"
+    fn select_all() = "pippo_host_select_all"
+
+    fn apps_scan() = "pippo_host_apps_scan"
+    fn apps_done() -> u32 = "pippo_host_apps_done"
+    fn apps_count() -> u32 = "pippo_host_apps_count"
+    fn apps_line(at: u32, mut out: [u8]) -> std.ffi.CSize = "pippo_host_apps_line"
+    fn apps_icon(at: u32, side: u32, mut rgba: [u8]) -> u32 = "pippo_host_apps_icon"
+
+    fn file_sha256(path: std.ffi.CStr, mut out: [u8]) -> u32 = "pippo_host_file_sha256"
+    fn unpack(archive: std.ffi.CStr, folder: std.ffi.CStr) -> u32 = "pippo_host_unpack"
+    fn gpu() -> u32 = "pippo_host_gpu"
+    fn worker_serve() -> u32 = "pippo_host_worker_serve"
+    fn worker_start(runtime: std.ffi.CStr, model: std.ffi.CStr, gpu: u32, threads: u32) -> u32 = "pippo_host_worker_start"
+    fn worker_ready() -> u32 = "pippo_host_worker_ready"
+    fn worker_alive() -> u32 = "pippo_host_worker_alive"
+    fn worker_stop() = "pippo_host_worker_stop"
+    fn worker_hear(audio: [f32], mut out: [u8], timeout_ms: u32) -> std.ffi.CSize = "pippo_host_worker_hear"
+    fn server_start(slot: u32, program: std.ffi.CStr, arguments: std.ffi.CStr) -> u32 = "pippo_host_server_start"
+    fn server_stop(slot: u32) = "pippo_host_server_stop"
+    fn server_alive(slot: u32) -> u32 = "pippo_host_server_alive"
+    fn server_request(slot: u32, path: std.ffi.CStr, content_type: std.ffi.CStr, body: [u8], mut out: [u8], timeout_ms: u32) -> std.ffi.CSize = "pippo_host_server_request"
 }
 
 /// Which sound the host plays.

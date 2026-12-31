@@ -104,6 +104,6 @@ test "one English letters switch per other language, off until chosen" {
         let _ = m.update(.UseAuto, 0)
         assert m.letter_languages() == ["ta", "te", "kn", "ml"]
         let _ = m.update(.UseLanguage(Speech {}), 0)
-        assert !ui_page_settings(.Transcription, m).contains(.Letters)
+        assert !ui_page_settings(.Intelligence, m).contains(.Letters)
     }
 }

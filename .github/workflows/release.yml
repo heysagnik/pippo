@@ -46,12 +46,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          New-Item -ItemType Directory dist, bundle\assets\fonts | Out-Null
-          Copy-Item pippo.exe, assets\fonts\* dist
+          New-Item -ItemType Directory dist, bundle | Out-Null
+          Copy-Item pippo.exe dist
           Copy-Item pippo.exe bundle
-          Copy-Item assets\fonts\* bundle\assets\fonts
+          Copy-Item THIRD_PARTY_NOTICES.md, assets\fonts\Inter-LICENSE.txt bundle
           $sums = Get-ChildItem dist | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLower())  $($_.Name)" }
           Set-Content dist\SHA256SUMS $sums
           Compress-Archive bundle\* dist\pippo-windows-x64.zip
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE) { throw 'Inno Setup did not install' }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$($env:GITHUB_REF_NAME.Substring(1))" /Odist installer\pippo.iss
+          if ($LASTEXITCODE) { throw 'installer failed' }
           gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist).FullName --verify-tag --generate-notes
           if ($LASTEXITCODE) { throw 'release failed' }

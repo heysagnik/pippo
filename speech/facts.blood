@@ -1,0 +1,46 @@
+namespace pippo
+
+priv const FACTS_BUILTIN: str = "en=en-ru-uk:78|ru=en-ru-uk:51|uk=en-ru-uk:65|es=en-es-it-pt:57|pt=en-es-it-pt:65|it=en-es-it-pt:49|hi=hi-mr-ur:104|ur=hi-mr-ur:131|mr=hi-mr-ur:182|ar=ar:50|fr=fr-de:88|de=fr-de:77|bn=bn:144|id=id-ms:59|ms=id-ms:85|te=ta-te-kn-ml:212|ta=ta-te-kn-ml:250|kn=ta-te-kn-ml:190|ml=ta-te-kn-ml:187|tr=tr-az:75|az=tr-az:106|vi=vi:68|fa=fa:55|pa=gu-bn-pa-si-or-as:166|gu=gu-bn-pa-si-or-as:176|or=gu-bn-pa-si-or-as:197|as=gu-bn-pa-si-or-as:195|am=am:178|pl=pl-cs-sk:70|cs=pl-cs-sk:75|sk=pl-cs-sk:56|uz-Latn=uz:101|uz-Cyrl=uz:100|ro=ro-sq:109|nl=nl-sv-no-da-is-af:113|af=nl-sv-no-da-is-af:188|sv=nl-sv-no-da-is-af:145|da=nl-sv-no-da-is-af:168|no-Bokmål=nl-sv-no-da-is-af:95|is=nl-sv-no-da-is-af:108|kk=kk-ky:79|ky=kk-ky:104|ku-Kurmanji=ku:348|ku-Sorani=ku:278|el=el:106|hu=hu-fi-et:136|fi=hu-fi-et:91|et=hu-fi-et:97|sr=bg-sr-hr-bs-sl-mk:64|sr_latn=bg-sr-hr-bs-sl-mk:64|bg=bg-sr-hr-bs-sl-mk:92|hr=bg-sr-hr-bs-sl-mk:87|sl=bg-sr-hr-bs-sl-mk:103|bs=bg-sr-hr-bs-sl-mk:82|mk=bg-sr-hr-bs-sl-mk:60|tg=tg:118|he=he:203|hy=ka-hy:135|ka=ka-hy:132|mn=mn:119|be=be:106|lt=lt-lv:121|lv=lt-lv:68"
+
+priv fn facts_value(table: str, code: str) -> Option<str> {
+    for entry in table.split("|") {
+        let pair = entry.split("=")
+        if pair[0] == code {
+            return .Some(pair[1].clone())
+        }
+    }
+    .None
+}
+
+priv fn facts_number(text: str) -> u64 {
+    let number: u64 = 0
+    for byte in std.bytes.of_str(text) {
+        number = number * 10 + (byte - 48).to_u64()
+    }
+    number
+}
+
+pub fn facts_builtin_wrong(file: str, code: str) -> Option<u64> {
+    let found = facts_value(FACTS_BUILTIN, code)?
+    let parts = found.split(":")
+    if parts[0] != file {
+        return .None
+    }
+    .Some(facts_number(parts[1]))
+}
+
+pub fn facts_wait_builtin() -> u64 { 830 }
+
+pub fn facts_wait_model(id: Engine, gpu: bool) -> u64 {
+    match id {
+        .Cohere => if gpu { 800 } else { 4200 },
+        .Parakeet => if gpu { 400 } else { 2100 },
+        .Builtin => facts_wait_builtin(),
+    }
+}
+
+pub fn facts_wait_polish(id: str) -> u64 { if id == "small" { 2150 } else { 3600 } }
+
+pub fn facts_memory_polish(id: str) -> str { if id == "small" { "770 MB" } else { "1.5 GB" } }
+
+pub fn facts_polish_wrong(id: str) -> u64 { if id == "small" { 21 } else { 11 } }

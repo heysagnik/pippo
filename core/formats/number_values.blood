@@ -1,0 +1,69 @@
+namespace pippo
+
+@derive(Copy)
+priv struct NumberPart {
+    value: u64
+    end: u64
+}
+
+priv fn number_under_hundred(words: Vec<SpokenWord>, start: u64, end: u64) -> NumberPart {
+    if start >= end {
+        return NumberPart { value: 0, end: start }
+    }
+    let first = number_word_value(words[start].lower).unwrap_or(0)
+    if first == 0 {
+        return NumberPart { value: 0, end: start }
+    }
+    if first >= 20 && start + 1 < end {
+        let unit = number_word_value(words[start + 1].lower).unwrap_or(0)
+        if unit >= 1 && unit <= 9 {
+            return NumberPart { value: first + unit, end: start + 2 }
+        }
+    }
+    NumberPart { value: first, end: start + 1 }
+}
+
+priv fn number_skip_and(words: Vec<SpokenWord>, start: u64, end: u64) -> u64 {
+    if start < end && words[start].lower == "and" {
+        return start + 1
+    }
+    start
+}
+
+priv fn number_group(words: Vec<SpokenWord>, start: u64, end: u64) -> NumberPart {
+    let article = words[start].lower == "a" || words[start].lower == "an"
+    let group = if article { NumberPart { value: 1, end: start + 1 } } else { number_under_hundred(words, start, end) }
+    if group.value == 0 || group.end >= end || words[group.end].lower != "hundred" {
+        return group
+    }
+    let rest = number_under_hundred(words, number_skip_and(words, group.end + 1, end), end)
+    NumberPart { value: group.value * 100 + rest.value, end: rest.end }
+}
+
+pub fn number_value(words: Vec<SpokenWord>, start: u64, end: u64) -> Option<u64> {
+    if end == start + 1 && words[start].lower == "zero" {
+        return .Some(0)
+    }
+    let at = start
+    let total: u64 = 0
+    let limit: u64 = 1000000000000
+    while at < end {
+        let group = number_group(words, at, end)
+        if group.value == 0 {
+            return .None
+        }
+        at = group.end
+        let scale = if at < end { number_word_scale(words[at].lower) } else { 0 }
+        if scale < 1000 || scale >= limit {
+            total += group.value
+            break
+        }
+        total += group.value * scale
+        limit = scale
+        at = number_skip_and(words, at + 1, end)
+    }
+    if at != end || total == 0 {
+        return .None
+    }
+    .Some(total)
+}

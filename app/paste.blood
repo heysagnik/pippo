@@ -8,6 +8,7 @@ priv enum PasteStage {
     Focusing { until_ms: u64 }
     Modifiers { since_ms: u64 }
     Delaying { until_ms: u64, plan: PastePlan }
+    Undoing { since_ms: u64 }
 }
 
 priv struct PasteItem {
@@ -42,6 +43,7 @@ priv fn app_paste(io: DeskCall -> DeskReply, mut app: App) {
                 app_paste_send(io, mut app, plan, now)
             }
         },
+        .Undoing { since_ms } => app_undo(io, mut app, since_ms, now),
     }
 }
 
@@ -53,6 +55,10 @@ priv fn app_paste_begin(io: DeskCall -> DeskReply, mut app: App, now: u64) {
     let .Some(next) = item else { return }
     app.current = next.heard.clone()
     app.current_again = next.again
+    if !app.current.amends.is_empty() {
+        app.stage = .Undoing { since_ms: now }
+        return
+    }
     if next.copy_only {
         app_do(io, .ClipboardSet { text: app.current.text.clone() })
         app_keep(io, mut app)
@@ -88,6 +94,7 @@ priv fn app_delivered(io: DeskCall -> DeskReply, mut app: App) {
 priv fn app_keep(io: DeskCall -> DeskReply, mut app: App) {
     app_delivered(io, mut app)
     app.restore.keep()
+    app.undoable = .None
     app.our_seq = .None
     app.continuation.clear()
     app.stage = .Free
@@ -101,8 +108,16 @@ priv fn app_paste_write(io: DeskCall -> DeskReply, mut app: App, now: u64) {
         return
     }
     let hwnd = app_num(io, .Foreground)
-    app.joined = app.continuation.join(app.paste_revision, app.current.text)
-    let decision = paste_decide(app.joined, app_window(io, hwnd))
+    app.joined = if app.current.verbatim {
+        app.continuation.join_as_is(app.paste_revision, app.current.text)
+    } else {
+        app.continuation.join(app.paste_revision, app.current.text)
+    }
+    let window = app_window(io, hwnd)
+    if window.terminal {
+        app.joined = output_one_line(app.joined)
+    }
+    let decision = paste_decide(app.joined, window)
     if decision == .Nothing {
         app.stage = .Free
         return
@@ -137,6 +152,7 @@ priv fn app_paste_send(io: DeskCall -> DeskReply, mut app: App, plan: PastePlan,
     }
     app.restore_at = now + plan.restore_ms
     app.continuation.record(app.paste_revision, app.joined)
+    app_remember_paste(io, mut app)
     app_delivered(io, mut app)
     app_watch_start(io, mut app, now)
     app.stage = .Free

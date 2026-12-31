@@ -1,6 +1,6 @@
 Package {
     name: "pippo"
-    version: "0.1.1"
+    version: "0.1.2"
     entry: "pippo.main"
     windows: Windows { icon: "assets/pippo.ico", product: "pippo", description: "pippo voice typing" }
     deps: [
@@ -11,11 +11,11 @@ Package {
     ffi: Ffi {
         symbols: ["pippo_host_*", "pippo_lid_*", "tinyasr_*"]
         windows: Link {
-            c_sources: ["platform/native/host.c", "platform/native/keys.c", "platform/native/system.c", "platform/native/window.c", "platform/native/clipboard.c", "platform/native/capture.c", "platform/native/audio.c", "platform/native/download.c", "platform/native/language.c", "platform/native/update.c", "platform/native/field.c"]
+            c_sources: ["platform/native/host.c", "platform/native/keys.c", "platform/native/system.c", "platform/native/window.c", "platform/native/clipboard.c", "platform/native/capture.c", "platform/native/audio.c", "platform/native/download.c", "platform/native/language.c", "platform/native/update.c", "platform/native/field.c", "platform/native/server.c", "platform/native/apps.c", "platform/native/font.c", "platform/native/parakeet.c", "platform/native/gpu.c"]
             include_dirs: ["platform/native"]
             c_flags: ["-std=c17", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
             // The last five are what Rust's static tinyasr.lib asks for.
-            libs: ["user32", "shell32", "ole32", "oleaut32", "advapi32", "tinyasr", "ntdll", "userenv", "ws2_32", "dbghelp", "synchronization", "dwmapi", "winhttp", "winmm", "gdi32"]
+            libs: ["user32", "shell32", "ole32", "oleaut32", "advapi32", "tinyasr", "ntdll", "userenv", "ws2_32", "dbghelp", "synchronization", "dwmapi", "winhttp", "winmm", "gdi32", "bcrypt", "shlwapi", "uuid", "cabinet"]
             lib_dirs: ["vendor"]
             // No console window.
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]

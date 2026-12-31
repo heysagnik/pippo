@@ -168,7 +168,7 @@ export function Bento() {
           <Megabytes />
         </Card>
 
-        <Card span="md:col-span-4" title="Learns from your fixes" text="Correct the same small spelling twice and pippo writes it your way.">
+        <Card span="md:col-span-4" title="Learns from your fixes" text="Correct a small spelling and pippo learns to write it your way.">
           <Timeline />
         </Card>
 

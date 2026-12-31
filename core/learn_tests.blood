@@ -77,3 +77,90 @@ test "what is learned survives a restart without the words seen once" {
         assert again.saw(cloud(), false)
     }
 }
+
+priv fn verdict(pasted: str, after: str) -> str {
+    let lines: Vec<str> = []
+    for fix in learn_corrections(pasted, after) {
+        lines.push("${fix.heard} => ${fix.written}${if fix.sure { "!" } else { "" }}")
+    }
+    std.text.join(lines, "; ")
+}
+
+priv struct Case {
+    pasted: str
+    after: str
+    found: str
+}
+
+priv fn check(cases: Vec<Case>) {
+    for case in cases {
+        assert verdict(case.pasted, case.after) == case.found
+    }
+}
+
+test "clear spelling fixes are learned at once" {
+    check([
+        Case { pasted: "push it to github today", after: "push it to GitHub today", found: "github => GitHub!" },
+        Case { pasted: "push it to git hub today", after: "push it to GitHub today", found: "git hub => GitHub!" },
+        Case { pasted: "we use next js here", after: "we use Next.js here", found: "next js => Next.js!" },
+        Case { pasted: "we use nextjs here", after: "we use Next.js here", found: "nextjs => Next.js!" },
+        Case { pasted: "train it with pie torch now", after: "train it with PyTorch now", found: "pie torch => PyTorch!" },
+        Case { pasted: "Meet Sagnick today", after: "Meet Sagnik today", found: "sagnick => Sagnik!" },
+        Case { pasted: "Ping Jon Smyth about it", after: "Ping John Smith about it", found: "jon smyth => John Smith!" },
+    ])
+}
+
+test "weak evidence waits for a second time" {
+    check([
+        Case { pasted: "Ask cloud to do it", after: "Ask Claude to do it", found: "cloud => Claude" },
+        Case { pasted: "We use open code daily", after: "We use OpenCode daily", found: "open code => OpenCode" },
+        Case { pasted: "Deploy with cube cuddle now", after: "Deploy with kubectl now", found: "cube cuddle => kubectl" },
+        Case { pasted: "Sagnick is here", after: "Sagnik is here", found: "sagnick => Sagnik" },
+        Case { pasted: "Ask Ravi about it", after: "Ask Rani about it", found: "ravi => Rani" },
+        Case { pasted: "push it to git hub today", after: "push it to GitHu today", found: "git hub => GitHu" },
+    ])
+}
+
+test "rewrites, grammar and shouting are not learned" {
+    check([
+        Case { pasted: "put it over their", after: "put it over there", found: "" },
+        Case { pasted: "we deploy it", after: "we deployed it", found: "" },
+        Case { pasted: "this is very important", after: "this is very IMPORTANT", found: "" },
+        Case { pasted: "ask claude, dont wait", after: "Ask Claude. Don't wait!", found: "" },
+        Case { pasted: "we are done. then we go", after: "we are done.Then we go", found: "" },
+        Case { pasted: "send the report", after: "Could you forward that summary", found: "" },
+        Case { pasted: "call at 5 pm", after: "call at 5pm", found: "5 pm => 5pm" },
+        Case { pasted: "meet me on Monday morning", after: "meet me on Friday morning", found: "" },
+    ])
+}
+
+test "a fix is found in the text read back from the field" {
+    let cases: Vec<Case> = [
+        Case { pasted: "Ask cloud to do it.", after: "Dear Bob, Ask Claude to do it. Thanks a lot", found: "cloud => Claude" },
+        Case { pasted: "Meet Sagnick today", after: "Meet Sagnik today and bring the notes", found: "sagnick => Sagnik" },
+        Case { pasted: "cloud can do it", after: "I think Claude can do it", found: "cloud => Claude" },
+        Case { pasted: "Ask cloud now.", after: "Ask cloud now. And then some unrelated typing", found: "" },
+    ]
+    for case in cases {
+        let .Some(found) = learn_in_field(case.pasted, case.after) else {
+            assert false
+            return
+        }
+        let lines: Vec<str> = []
+        for fix in found {
+            lines.push("${fix.heard} => ${fix.written}")
+        }
+        assert std.text.join(lines, "; ") == case.found
+    }
+    for after in ["", "Something else entirely was written here"] {
+        assert learn_in_field("Ask cloud to do it.", after) is .None
+    }
+}
+
+test "a clear fix is learned the first time unless removed" {
+    let learned = Learned {}
+    let fix = Correction { heard: "github", written: "GitHub", sure: true }
+    assert learned.saw(fix, false)
+    assert learned.forget("github", "GitHub")
+    assert !learned.saw(fix, false)
+}

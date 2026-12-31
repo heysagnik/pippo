@@ -1,0 +1,49 @@
+namespace pippo
+
+priv fn lists() -> OutputLists {
+    OutputLists {
+        vocabulary: Vocabulary.parse(""),
+        aliases: [CommandAlias { phrase: "Next Point", action: "bullet point" }],
+        snippets: [Snippet { phrase: "my email address", text: "me@example.com" }],
+    }
+}
+
+priv fn said(text: str) -> str { output_apply(Processing {}, "en", lists(), text).text.clone() }
+
+test "commands, numbers and replacements work together" {
+    assert said("Hello, new line, we sold twenty five percent.") == "Hello\nWe sold 25%."
+    assert said("My email address.") == "me@example.com"
+    assert output_apply(Processing {}, "en", lists(), "My email address.").verbatim
+    assert said("Next point, milk.") == "- Milk."
+}
+
+test "a lone new line survives and scratch that asks to undo" {
+    assert said("New line.") == "\n"
+    let undo = output_apply(Processing {}, "en", lists(), "Scratch that.")
+    assert undo.amends == [.Last] && undo.text.is_empty()
+}
+
+test "lowercase and final period leave replacements as saved" {
+    let p = Processing { lowercase: true, no_final_period: true }
+    let lists = lists()
+    lists.snippets = [Snippet { phrase: "sign off", text: "Best,\nSam." }]
+    assert output_apply(p, "en", lists, "Sign off.").text == "Best,\nSam."
+}
+
+test "switches and other languages leave words alone" {
+    let off = Processing { commands: false, numbers: false }
+    assert output_apply(off, "en", lists(), "Hello, new line, twenty five percent.").text == "Hello, new line, twenty five percent."
+    assert output_apply(Processing {}, "es", lists(), "Scratch that.").text == "Scratch that."
+}
+
+test "terminals get one line" {
+    assert output_one_line("ls\nrm x\n\nthen") == "ls rm x then"
+    assert output_one_line("\n") == ""
+    assert output_trim("  a \n ") == "a \n"
+}
+
+test "brackets, and English commands in Hindi written in English letters" {
+    assert said("braiket start 32 intu 5.") == "(32 × 5."
+    assert said("Bracket start, 32 into 5, bracket end.") == "(32 × 5)."
+    assert output_apply(Processing {}, "hi", lists(), "5 divided by 6.").text == "5 ÷ 6."
+}

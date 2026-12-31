@@ -1,0 +1,98 @@
+namespace pippo
+
+priv const NOT_A_PRODUCT: str = " split splits divide divided turn turns turned change changed convert converted break broke cut make made grew grow went go goes "
+priv const SHARE_TARGETS: str = " parts groups pieces teams halves batches "
+
+priv struct MathOperator {
+    symbol: str
+    word_count: u64
+}
+
+priv fn maths_operator_of(symbol: str, word_count: u64) -> Option<MathOperator> {
+    .Some(MathOperator { symbol: symbol.clone(), word_count })
+}
+
+priv fn maths_operator(words: Vec<SpokenWord>, index: u64) -> Option<MathOperator> {
+    let after = words_lower_at(words, index + 1)
+    match words[index].lower {
+        "into" | "intu" | "times" => maths_operator_of("×", 1),
+        "multiplied" if after == "by" || after == "into" || after == "intu" => maths_operator_of("×", 2),
+        "divided" if after == "by" => maths_operator_of("÷", 2),
+        "plus" => maths_operator_of("+", 1),
+        "minus" => maths_operator_of("-", 1),
+        "equals" => maths_operator_of("=", 1),
+        "is" if after == "equal" && words_lower_at(words, index + 2) == "to" => maths_operator_of("=", 3),
+        _ => .None,
+    }
+}
+
+priv fn maths_operand(word: str) -> str {
+    if word.is_empty() {
+        return ""
+    }
+    if number_word_value(word) is .Some(value) {
+        return "$value"
+    }
+    for i in 0u64..word.len() {
+        if word.byte(i) < '0' || word.byte(i) > '9' {
+            return ""
+        }
+    }
+    word.clone()
+}
+
+priv fn maths_is_sharing(words: Vec<SpokenWord>, operator_index: u64, right: u64) -> bool {
+    let word = words[operator_index].lower.clone()
+    if word != "into" && word != "intu" {
+        return false
+    }
+    for k in 0u64..operator_index - 1 {
+        if words_list_has(NOT_A_PRODUCT, words[k].lower) {
+            return true
+        }
+    }
+    words_list_has(SHARE_TARGETS, words_lower_at(words, right + 1))
+}
+
+priv fn maths_is_spaced(text: str, words: Vec<SpokenWord>, index: u64, right: u64) -> bool {
+    let before = text[words[index - 1].to..words[index].from].clone()
+    let behind = text[words[right - 1].to..words[right].from].clone()
+    (before == " " || before == ") ") && (behind == " " || behind == " (")
+}
+
+pub fn maths_apply(text: str) -> str {
+    let words = words_split(text, WordRule { splits_on_punctuation: true })
+    let formatted = ""
+    let copied: u64 = 0
+    let index: u64 = 1
+    while index < words.len() {
+        let .Some(operator) = maths_operator(words, index) else {
+            index += 1
+            continue
+        }
+        let right = index + operator.word_count
+        if right >= words.len() {
+            index += 1
+            continue
+        }
+        let first = maths_operand(words[index - 1].lower)
+        let second = maths_operand(words[right].lower)
+        if first.is_empty() || second.is_empty() || !maths_is_spaced(text, words, index, right) || maths_is_sharing(words, index, right) {
+            index += 1
+            continue
+        }
+        if words[index - 1].from >= copied {
+            formatted.push(text[copied..words[index - 1].from])
+            formatted.push(first)
+            copied = words[index - 1].to
+        }
+        formatted.push(text[copied..words[index].from])
+        formatted.push(operator.symbol)
+        formatted.push(text[words[right - 1].to..words[right].from])
+        formatted.push(second)
+        copied = words[right].to
+        index = right + 1
+    }
+    formatted.push(text[copied..text.len()])
+    formatted
+}

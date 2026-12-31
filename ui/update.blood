@@ -10,9 +10,10 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
         m.forgetting = false
     }
     // The recorder keeps every key to itself, so it must not outlive its row.
-    if msg is .Past(_) || msg is .Hide || msg is .SetupBack || msg is .SetupNext || msg is .Models(_) || msg is .Page(_) || msg is .Find(_) || msg is .Sounds(_) {
+    if msg is .Hide || msg is .SetupBack || msg is .SetupNext || msg is .Models(_) || msg is .Tidy(_) || msg is .Page(_) || msg is .Sounds(_) {
         m.recording = .None
     }
+    m.today = usage_day(now_ms, m.utc_offset_minutes)
     match move msg {
         .Open => {
             m.open = true
@@ -24,17 +25,15 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
         },
         .Page(page) => {
             m.page = page
-            m.find = ""
             m.menu = .None
-        },
-        .Find(text) => {
-            m.find = text.clone()
-            m.menu = .None
+            m.query = ""
+            m.prune(now_ms)
         },
         .Quit => return .Quit,
         .Show(overlay) => { m.overlay = overlay },
         .Level { power, samples } => m.wave.hear(power, samples),
         .Delivered { heard, app } => {
+            ui_count_usage(mut m, heard.text, now_ms)
             if m.setup is .Some(found) {
                 let setup = found.clone()
                 setup.practice = heard.text.clone()
@@ -107,16 +106,13 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             m.settings.others = others
             ui_save_settings(mut m)
         },
+        .UseAppearance(appearance) => {
+            m.menu = .None
+            m.settings.appearance = appearance
+            m.follow_system_theme(m.system_dark)
+            ui_save_settings(mut m)
+        },
         .ToggleLogin => return .Login(!m.login),
-        .ToggleListenAtStart => {
-            m.settings.listen_at_start = !m.settings.listen_at_start
-            ui_save_settings(mut m)
-        },
-        .ToggleCleanup => {
-            m.settings.output.cleanup = !m.settings.output.cleanup
-            ui_save_settings(mut m)
-            return .Configure
-        },
         .ToggleLowercase => {
             m.settings.output.lowercase = !m.settings.output.lowercase
             ui_save_settings(mut m)
@@ -154,23 +150,22 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             if !m.settings.learn || m.words_locked {
                 return .None
             }
-            let added = false
+            let added: Vec<Correction> = []
             for correction in corrections {
-                let taken = false
-                for word in m.words {
-                    taken = taken || learn_same(word.heard.trim(), correction.heard)
-                }
-                if m.learned.saw(correction, taken) {
+                if m.learned.saw(correction, ui_heard_taken(m, correction.heard)) {
                     m.words.push(UiWord { heard: correction.heard.clone(), written: correction.written.clone() })
-                    added = true
+                    added.push(correction.clone())
                 }
             }
             ui_save_learned(mut m)
-            if added {
+            if !added.is_empty() {
+                m.notice = ui_learned_notice(added)
+                m.latest = added
                 ui_save_words(mut m)
                 return .Configure
             }
         },
+        .Unlearn => return ui_unlearn(mut m),
         .SearchWords(text) => { m.words_query = text.clone() },
         .KeepWord(at) => {
             if at < m.words.len() {
@@ -204,6 +199,68 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             return .Configure
         },
         .CancelForget => {},
+        .ToggleCommands => return m.toggle_commands(),
+        .ToggleNumbers => return m.toggle_numbers(),
+        .Edit { at, op } => return m.edit_box(at, op),
+        .EditText { at, text } => return m.type_text(at, text),
+        .AddSnippet => m.add_snippet(),
+        .AddExample(at) => return m.add_example(at),
+        .SearchCommands(text) => { m.command_query = text.clone() },
+            .OpenCommand(say) => { m.command_open = if m.command_open == say { "" } else { say.clone() } },
+        .SnippetPhrase { at, text } => return m.set_snippet_phrase(at, text),
+        .SnippetText { at, text } => return m.set_snippet_text(at, text),
+        .RemoveSnippet(at) => return m.remove_snippet(at),
+        .AddCommand => m.add_command(),
+        .CommandPhrase { at, text } => return m.set_command_phrase(at, text),
+        .CommandAction { at, action } => return m.set_command_action(at, action),
+        .RemoveCommand(at) => return m.remove_command(at),
+        .PauseDraft(text) => {
+            m.pause_draft = text.clone()
+            m.pause_pick = 0
+        },
+        .PauseMove(down) => m.move_pick(down),
+        .SpokenLanguage(code) => {
+            m.menu = .None
+            m.settings.model_language = code.clone()
+            ui_save_settings(mut m)
+            return .Configure
+        },
+        .UseCleanup(cleanup) => return m.use_cleanup(cleanup),
+        .Packs => {
+            m.models_open = true
+            m.models_all = true
+            m.models_query = ""
+        },
+        .UseEngine(at) => return m.use_engine(at),
+        .FetchEngine(at) => {
+            if at < speech_engines().len() {
+                let engine = speech_engines()[at].clone()
+                return m.fetch_local(engine.model.clone(), engine.runtime.clone())
+            }
+        },
+        .DeleteEngine(at) => {
+            if at < speech_engines().len() {
+                return m.delete_local(speech_engines()[at].model.clone())
+            }
+        },
+        .UseDevice(device) => {
+            m.menu = .None
+            m.settings.device = device
+            ui_save_settings(mut m)
+            return .Configure
+        },        .UsePolish(at) => return m.use_polish(at),
+        .FetchPolish(at) => {
+            if at < polish_models().len() {
+                return m.fetch_local(polish_models()[at].clone(), polish_runtime())
+            }
+        },
+        .DeletePolish(at) => {
+            if at < polish_models().len() {
+                return m.delete_local(polish_models()[at].clone())
+            }
+        },
+        .PauseApp(name) => m.pause_app(name),
+        .ResumeApp(at) => m.resume_app(at),
         .SetupNext => {
             let .Some(found) = m.setup else { return .None }
             let setup = found.clone()
@@ -284,11 +341,6 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             return .Configure
         },
         .Search(text) => { m.query = text.clone() },
-        .Past(open) => {
-            m.past_open = open
-            m.query = ""
-            m.prune(now_ms)
-        },
         .Menu(menu) => { m.menu = if m.menu == menu { .None } else { menu } },
         .RecordShortcut(slot) => {
             m.recording = if m.recording == .Some(slot) { .None } else { .Some(slot) }
@@ -311,6 +363,7 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
                 match slot {
                     .Dictation => { m.settings.shortcut = shortcut },
                     .PasteLast => { m.settings.paste_last = shortcut },
+                    .UndoLast => { m.settings.undo_last = shortcut },
                 }
                 ui_save_settings(mut m)
             },
@@ -323,24 +376,38 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
         },
         .Models(open) => {
             m.models_open = open
+            if open {
+                m.models_all = false
+            }
             m.models_query = ""
+            m.menu = .None
+        },
+        .AllModels(all) => {
+            m.models_all = all
+            m.models_query = ""
+        },
+        .Tidy(open) => {
+            m.tidy_open = open
             m.menu = .None
         },
         .SearchModels(text) => { m.models_query = text.clone() },
         .UseModel(at) => {
             if at < m.models.len() && m.models[at].installed {
                 let speech = m.models[at].start(m.models_query, m.settings.speech.language)
+                m.use_builtin()
                 m.settings.auto = false
                 return ui_pick_speech(mut m, move speech)
             }
         },
         .UseLanguage(speech) => {
             m.menu = .None
+            m.use_builtin()
             m.settings.auto = false
             return ui_pick_speech(mut m, speech.clone())
         },
         .UseAuto => {
             m.menu = .None
+            m.use_builtin()
             m.settings.auto = true
             ui_save_settings(mut m)
             return .Configure
@@ -372,6 +439,7 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
         .Fetched(result) => {
             let taken = std.mem.replace(mut m.download, .None)
             speech_scan(mut m.models, m.folder)
+            m.scan_local()
             m.error = match result {
                 .Done | .Cancelled => "",
                 .Offline => "The download failed. Check your connection and try again.",
@@ -382,7 +450,7 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
                 let next = download.at + 1
                 if next < download.files.len() {
                     m.fetched_bytes = 0
-                    let file = SpeechFile { name: download.files[next].name.clone(), bytes: download.files[next].bytes, sha256: download.files[next].sha256.clone() }
+                    let file = download.files[next].clone()
                     m.download = .Some(UiDownload { files: download.files.clone(), at: next, model: download.model })
                     return .Fetch(file)
                 }
@@ -505,6 +573,43 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
     .None
 }
 
+priv fn ui_heard_taken(m: UiModel, heard: str) -> bool {
+    for word in m.words {
+        if learn_same(word.heard.trim(), heard) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ui_learned_notice(added: Vec<Correction>) -> str {
+    let first = added[0].written.clone()
+    if added.len() == 1 { "Learned “$first”" } else { "Learned “$first” and ${added.len() - 1} more" }
+}
+
+priv fn ui_unlearn(mut m: UiModel) -> UiEffect needs { std.sys.Fs } {
+    if m.words_locked || m.latest.is_empty() {
+        return .None
+    }
+    for fix in std.mem.replace(mut m.latest, []) {
+        if m.learned.forget(fix.heard, fix.written) {
+            m.words.retain { w => !(learn_same(w.heard.trim(), fix.heard) && w.written.trim() == fix.written) }
+        }
+    }
+    ui_save_learned(mut m)
+    ui_save_words(mut m)
+    .Configure
+}
+
+priv fn ui_count_usage(mut m: UiModel, text: str, now_ms: u64) needs { std.sys.Fs } {
+    m.usage.add(usage_day(now_ms, m.utc_offset_minutes), usage_words(text))
+    try {
+        m.usage.save("${m.folder}/usage.json")?
+    } catch {
+        std.sys.IoError { .. } => { m.error = "Could not save usage.json." },
+    }
+}
+
 priv fn UiModel.edit_word(mut m: UiModel, at: u64, move heard: str, move written: str) needs { std.sys.Fs } {
     let old = Correction { heard: m.words[at].heard.clone(), written: m.words[at].written.clone() }
     if m.learned.has(old.heard, old.written) {
@@ -515,7 +620,7 @@ priv fn UiModel.edit_word(mut m: UiModel, at: u64, move heard: str, move written
     ui_save_words(mut m)
 }
 
-priv fn ui_save_settings(mut m: UiModel) needs { std.sys.Fs } {
+pub fn ui_save_settings(mut m: UiModel) needs { std.sys.Fs } {
     try {
         m.settings.save("${m.folder}/settings.json")?
         m.error = ""

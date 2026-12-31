@@ -35,12 +35,42 @@ static HANDLE window_process(uint64_t hwnd) {
     return pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
 }
 
+typedef struct {
+    DWORD host;
+    DWORD child;
+} Hosted;
+
+static BOOL CALLBACK find_hosted(HWND child, LPARAM found) {
+    Hosted *hosted = (Hosted *)found;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(child, &pid);
+    if (!pid || pid == hosted->host) return TRUE;
+    hosted->child = pid;
+    return FALSE;
+}
+
+static HANDLE hosted_process(uint64_t hwnd, HANDLE host) {
+    wchar_t path[1024];
+    DWORD len = 1024;
+    Hosted hosted = {GetProcessId(host), 0};
+    if (!QueryFullProcessImageNameW(host, 0, path, &len)) return NULL;
+    while (len && path[len - 1] != L'\\') len--;
+    if (lstrcmpiW(path + len, L"ApplicationFrameHost.exe") != 0) return NULL;
+    EnumChildWindows(to_hwnd(hwnd), find_hosted, (LPARAM)&hosted);
+    return hosted.child ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, hosted.child) : NULL;
+}
+
 size_t pippo_host_process_name(uint64_t hwnd, uint8_t *out, size_t cap) {
     HANDLE p = window_process(hwnd);
     if (!p) return 0;
     wchar_t path[1024];
     DWORD len = 1024;
     size_t written = 0;
+    HANDLE hosted = hosted_process(hwnd, p);
+    if (hosted) {
+        CloseHandle(p);
+        p = hosted;
+    }
     if (QueryFullProcessImageNameW(p, 0, path, &len)) {
         DWORD start = len;
         while (start && path[start - 1] != L'\\') start--;

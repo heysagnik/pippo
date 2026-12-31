@@ -1,0 +1,61 @@
+namespace pippo
+
+priv const WEAK_DOMAINS: str = " in me us so app "
+
+priv struct SlashPath {
+    end: u64
+    written: str
+}
+
+priv fn slash_path(text: str, words: Vec<SpokenWord>, start: u64, written: str) -> SlashPath {
+    let path = SlashPath { end: start, written: written.clone() }
+    while words_say(text, words, path.end, "slash") && !words_list_has(" a an the and or ", words[path.end + 1].lower) {
+        let segment = path.end + 1
+        path.written.push("/")
+        if file_name_edit(text, words, segment) is .Some(file) {
+            path.written.push(file.replacement)
+            path.end = segment + file.word_count
+        } else {
+            let next = label_end(text, words, segment)
+            path.written.push(text[words[segment].from..words[next - 1].to])
+            path.end = next
+        }
+    }
+    path
+}
+
+pub fn link_edit(text: str, words: Vec<SpokenWord>, start: u64) -> Option<WordEdit> {
+    if !word_is_ascii(words[start].lower) || words_list_has(NOT_A_LABEL, words[start].lower) {
+        return .None
+    }
+    let name = dotted_name(text, words, start)
+    let is_web = words[start].lower == "www"
+    if name.dots == 0 || !words_list_has(TOP_LEVEL_DOMAINS, name.last) || (words_list_has(WEAK_DOMAINS, name.last) && name.dots < 2 && !is_web) {
+        return .None
+    }
+    let path = slash_path(text, words, name.end, name.written)
+    .Some(WordEdit { word_count: path.end - start, replacement: path.written.clone() })
+}
+
+pub fn written_domain_end(text: str, words: Vec<SpokenWord>, start: u64) -> u64 {
+    let end = start + 1
+    while words_follow(text, words, end, ".") {
+        end += 1
+    }
+    if end == start + 1 || !words_list_has(TOP_LEVEL_DOMAINS, words[end - 1].lower) {
+        return start
+    }
+    end
+}
+
+pub fn path_edit(text: str, words: Vec<SpokenWord>, start: u64) -> Option<WordEdit> {
+    let end = written_domain_end(text, words, start)
+    if end == start {
+        return .None
+    }
+    let path = slash_path(text, words, end, text[words[start].from..words[end - 1].to].clone())
+    if path.end == end {
+        return .None
+    }
+    .Some(WordEdit { word_count: path.end - start, replacement: path.written.clone() })
+}

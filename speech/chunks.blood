@@ -1,0 +1,39 @@
+namespace pippo
+
+priv const CHUNK_MOST: u64 = 480000
+priv const CHUNK_LEAST: u64 = 320000
+priv const CHUNK_WINDOW: u64 = 1600
+
+priv fn chunk_energy(audio: Vec<f32>, from: u64) -> f32 {
+    let energy: f32 = 0.0
+    for at in from..from + CHUNK_WINDOW {
+        energy += audio[at] * audio[at]
+    }
+    energy
+}
+
+priv fn chunk_cut(audio: Vec<f32>, from: u64) -> u64 {
+    let quiet = from + CHUNK_LEAST
+    let least = chunk_energy(audio, quiet)
+    let at = quiet + CHUNK_WINDOW
+    while at + CHUNK_WINDOW <= from + CHUNK_MOST {
+        let energy = chunk_energy(audio, at)
+        if energy < least {
+            least = energy
+            quiet = at
+        }
+        at += CHUNK_WINDOW
+    }
+    quiet + CHUNK_WINDOW / 2
+}
+
+pub fn chunk_ends(audio: Vec<f32>) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let from: u64 = 0
+    while audio.len() - from > CHUNK_MOST {
+        from = chunk_cut(audio, from)
+        ends.push(from)
+    }
+    ends.push(audio.len())
+    ends
+}

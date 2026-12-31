@@ -35,6 +35,8 @@ function Invoke-Native {
     if ($LASTEXITCODE -ne 0) { throw "$command failed ($LASTEXITCODE)" }
 }
 
+& (Join-Path $PSScriptRoot 'pack-font.ps1')
+
 if (-not $SkipBuild) {
     $source = Join-Path $env:LOCALAPPDATA "pippo\build\tinyasr-$($commit.Substring(0, 12))"
     if (-not (Test-Path "$source\Cargo.toml")) {

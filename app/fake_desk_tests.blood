@@ -38,14 +38,21 @@ priv struct FakeDesk {
     caret: Option<(str, str, str)> = .None
     armed_field: bool = false
     asking_caret: bool = false
+    reading: bool = false
+    after: Option<(str, str, str)> = .None
     asks: u64 = 0
     other_presses: u64 = 0
     /// Keys translated to characters.
     typed: u64 = 0
+    program: str = "notepad.exe"
+    backspaces: u64 = 0
     corrected: Vec<Correction>
+    doc: Vec<std.text.Char>
+    partial: bool = false
+    erases: u64 = 0
 }
 
-priv fn fake_desk() -> FakeDesk { FakeDesk { keys: [], held: [], pastes: [], jobs: [], done: [], delivered: [], sounds: [], corrected: [] } }
+priv fn fake_desk() -> FakeDesk { FakeDesk { keys: [], held: [], pastes: [], jobs: [], done: [], delivered: [], sounds: [], corrected: [], doc: [] } }
 
 priv fn fake_io(mut d: FakeDesk, call: DeskCall) -> DeskReply {
     match call {
@@ -82,10 +89,23 @@ priv fn fake_io(mut d: FakeDesk, call: DeskCall) -> DeskReply {
         .SendPaste => {
             if d.send_ok {
                 d.pastes.push(d.clipboard.clone())
+                for c in d.clipboard.chars() {
+                    d.doc.push(c)
+                }
             }
             .Flag(d.send_ok)
         },
         .Foreground => .Num(d.front),
+        .SendBackspaces { count } => {
+            d.erases += 1
+            if d.partial {
+                return .Unit
+            }
+            d.backspaces += count
+            d.doc.truncate(d.doc.len().saturating_sub(count))
+            .Flag(true)
+        },
+        .Program { .. } => .Text(d.program.clone()),
         .Window { .. } => .Window(PasteWindow { terminal: d.terminal }),
         .WindowElevated { .. } => .Flag(d.elevated),
         .FocusWindow { .. } => .Flag(true),
@@ -152,6 +172,11 @@ priv fn fake_io(mut d: FakeDesk, call: DeskCall) -> DeskReply {
         .FieldLook { .. } => {
             d.armed_field = true
             d.asking_caret = false
+            d.reading = false
+            .Unit
+        },
+        .FieldAfter { .. } => {
+            d.reading = true
             .Unit
         },
         .FieldCaret { .. } => {
@@ -165,6 +190,10 @@ priv fn fake_io(mut d: FakeDesk, call: DeskCall) -> DeskReply {
         },
         .FieldTake => .Field(if d.slow {
             .Busy
+        } else if d.reading && d.after is .Some((before, selected, after)) {
+            .Caret { before: before.clone(), selected: selected.clone(), after: after.clone() }
+        } else if d.reading {
+            .NoCaret
         } else if d.gone || d.secret {
             .Gone
         } else if !d.asking_caret {
@@ -227,10 +256,12 @@ priv fn dictate(mut app: App, mut d: FakeDesk) {
     run(mut app, mut d, 300)
 }
 
-priv fn answer(mut d: FakeDesk, text: str) -> u64 {
+priv fn answer(mut d: FakeDesk, text: str) -> u64 { answer_heard(mut d, Heard { text: text.clone() }) }
+
+priv fn answer_heard(mut d: FakeDesk, move heard: Heard) -> u64 {
     let found = (try d.jobs.remove(0)).ok()
     let .Some(job) = move found else { return 0 }
-    d.done.push(AsrDone { job: job.job, ok: true, heard: Heard { text: text.clone() } })
+    d.done.push(AsrDone { job: job.job, ok: true, heard })
     job.audio.len()
 }
 
@@ -239,3 +270,82 @@ priv fn tap(mut app: App, mut d: FakeDesk) {
     key(mut d, HOTKEY_VK, false)
     run(mut app, mut d, 20)
 }
+
+priv fn say(mut app: App, mut d: FakeDesk, move heard: Heard) {
+    dictate(mut app, mut d)
+    let _ = answer_heard(mut d, move heard)
+    run(mut app, mut d, 100)
+}
+
+priv fn undo_keys(mut app: App, mut d: FakeDesk) {
+    for vk in [0xA2u32, 0xA4, 0x5A] {
+        key(mut d, vk, true)
+    }
+    run(mut app, mut d, 20)
+    for vk in [0x5Au32, 0xA4, 0xA2] {
+        key(mut d, vk, false)
+    }
+    run(mut app, mut d, 100)
+}
+
+test "scratch that takes back the last paste, once" {
+    let d = fake_desk()
+    let app = start(mut d)
+    say(mut app, mut d, move Heard { text: "hello" })
+    say(mut app, mut d, move Heard { text: "", amends: [.Last] })
+    assert d.backspaces == 5
+    say(mut app, mut d, move Heard { text: "", amends: [.Last] })
+    assert d.backspaces == 5
+}
+
+test "the undo shortcut takes back the last paste" {
+    let d = fake_desk()
+    let app = start(mut d)
+    say(mut app, mut d, move Heard { text: "hi\nyou" })
+    undo_keys(mut app, mut d)
+    assert d.backspaces == 6
+}
+
+test "nothing is taken back after a click, in another window or in a terminal" {
+    let d = fake_desk()
+    let app = start(mut d)
+    say(mut app, mut d, move Heard { text: "hello" })
+    d.mouse += 1
+    run(mut app, mut d, 20)
+    undo_keys(mut app, mut d)
+    say(mut app, mut d, move Heard { text: "hello" })
+    d.front = 2
+    run(mut app, mut d, 20)
+    undo_keys(mut app, mut d)
+    d.terminal = true
+    say(mut app, mut d, move Heard { text: "ls\n" })
+    assert d.pastes[d.pastes.len() - 1] == "ls "
+    undo_keys(mut app, mut d)
+    assert d.backspaces == 0
+}
+
+test "a lone new line is pasted and saved text keeps its capital" {
+    let d = fake_desk()
+    let app = start(mut d)
+    say(mut app, mut d, move Heard { text: "one" })
+    say(mut app, mut d, move Heard { text: "\n" })
+    assert d.pastes[d.pastes.len() - 1] == "\n"
+    say(mut app, mut d, move Heard { text: "As agreed", verbatim: true })
+    assert d.pastes[d.pastes.len() - 1] == "As agreed"
+}
+
+test "a paused program gets no dictation" {
+    let d = fake_desk()
+    d.program = "Game.exe"
+    let app = App.new({ c => fake_io(mut d, c) }, Settings { paused_apps: ["game.exe"] }, "")
+    run(mut app, mut d, 20)
+    assert d.bound.vk == 0
+    dictate(mut app, mut d)
+    assert d.jobs.is_empty()
+    d.program = "notepad.exe"
+    d.front = 2
+    run(mut app, mut d, 20)
+    dictate(mut app, mut d)
+    assert d.jobs.len() == 1
+}
+

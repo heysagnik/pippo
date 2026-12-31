@@ -1,0 +1,80 @@
+namespace pippo
+
+priv const DISTINCT_EXTENSIONS: str = " pdf docx xlsx pptx ppt odt rtf txt csv png jpg jpeg gif svg webp bmp ico heic mp3 mp4 wav flac ogg mov mkv avi webm rar gz exe msi apk dll json yaml yml toml xml ini cfg py js ts jsx tsx html htm css scss cpp hpp cs rs php sql vue ipynb ps1 "
+
+priv const WORD_EXTENSIONS: str = " doc md zip tar iso go c h java kt rb sh bat swift dart lua blood env lock log "
+
+pub fn file_name_edit(text: str, words: Vec<SpokenWord>, start: u64) -> Option<WordEdit> {
+    let end = file_stem_end(text, words, start)
+    if end >= words.len() || words_list_has(NOT_A_LABEL, words[end - 1].lower) {
+        return .None
+    }
+    let .Some(extension) = file_extension_index(text, words, end) else {
+        return .None
+    }
+    let stem = file_stem(text, words, start, end)
+    .Some(WordEdit { word_count: extension + 1 - start, replacement: "$stem.${words[extension].lower}" })
+}
+
+priv fn file_extension_index(text: str, words: Vec<SpokenWord>, end: u64) -> Option<u64> {
+    if words_say(text, words, end, "dot") {
+        if file_extension_is_known(words[end + 1].lower) {
+            return .Some(end + 1)
+        }
+        return .None
+    }
+    if file_extension_is_detached(text, words, end) {
+        return .Some(end)
+    }
+    .None
+}
+
+priv fn file_extension_is_known(word: str) -> bool {
+    words_list_has(DISTINCT_EXTENSIONS, word) || words_list_has(WORD_EXTENSIONS, word)
+}
+
+priv fn file_extension_is_detached(text: str, words: Vec<SpokenWord>, index: u64) -> bool {
+    if !words_list_has(DISTINCT_EXTENSIONS, words[index].lower) {
+        return false
+    }
+    if words_follow(text, words, index, " .") {
+        return true
+    }
+    words_follow(text, words, index, ". ") && text[words[index].from..words[index].to] == words[index].lower
+}
+
+priv fn file_stem_step(text: str, words: Vec<SpokenWord>, end: u64) -> u64 {
+    if words_say(text, words, end, "underscore") {
+        return 2
+    }
+    if words_follow(text, words, end, "_") || words_follow(text, words, end, "-") {
+        return 1
+    }
+    0
+}
+
+priv fn file_stem_end(text: str, words: Vec<SpokenWord>, start: u64) -> u64 {
+    let end = start + 1
+    let step = file_stem_step(text, words, end)
+    while step > 0 {
+        end += step
+        step = file_stem_step(text, words, end)
+    }
+    end
+}
+
+priv fn file_stem(text: str, words: Vec<SpokenWord>, start: u64, end: u64) -> str {
+    let stem = text[words[start].from..words[start].to].clone()
+    let index = start + 1
+    while index < end {
+        if words_say(text, words, index, "underscore") {
+            stem.push("_")
+            index += 1
+        } else {
+            stem.push(text[words[index - 1].to..words[index].from])
+        }
+        stem.push(text[words[index].from..words[index].to])
+        index += 1
+    }
+    stem
+}

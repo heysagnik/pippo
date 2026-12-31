@@ -1,0 +1,43 @@
+namespace pippo
+
+pub fn UiModel.toggle_commands(mut m: UiModel) -> UiEffect needs { std.sys.Fs } {
+    m.settings.output.commands = !m.settings.output.commands
+    ui_commit_settings(mut m)
+}
+
+pub fn UiModel.toggle_numbers(mut m: UiModel) -> UiEffect needs { std.sys.Fs } {
+    m.settings.output.numbers = !m.settings.output.numbers
+    ui_commit_settings(mut m)
+}
+
+pub fn UiModel.add_command(mut m: UiModel) { m.settings.custom_commands.push(CommandAlias { phrase: "", action: "new line" }) }
+
+pub fn UiModel.set_command_phrase(mut m: UiModel, at: u64, phrase: str) -> UiEffect needs { std.sys.Fs } {
+    if at >= m.settings.custom_commands.len() {
+        return .None
+    }
+    m.settings.custom_commands[at].phrase = phrase.clone()
+    ui_commit_settings(mut m)
+}
+
+pub fn UiModel.set_command_action(mut m: UiModel, at: u64, action: str) -> UiEffect needs { std.sys.Fs } {
+    m.menu = .None
+    if at >= m.settings.custom_commands.len() {
+        return .None
+    }
+    m.settings.custom_commands[at].action = action.clone()
+    ui_commit_settings(mut m)
+}
+
+pub fn UiModel.remove_command(mut m: UiModel, at: u64) -> UiEffect needs { std.sys.Fs } {
+    if !ui_remove_at(mut m.settings.custom_commands, at) {
+        return .None
+    }
+    m.menu = .None
+    ui_commit_settings(mut m)
+}
+
+priv fn ui_commit_settings(mut m: UiModel) -> UiEffect needs { std.sys.Fs } {
+    ui_save_settings(mut m)
+    .Configure
+}

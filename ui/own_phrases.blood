@@ -1,0 +1,38 @@
+namespace pippo
+
+pub fn ui_custom_commands(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    ui_card(mut v, "own", t) { mut v =>
+        ui_row(mut v, "head", "Your own phrases", "Say it your way, like “next one” for new line.", t.muted, t) { mut v =>
+            ui_button(mut v, "add", "Add phrase", t, t.text, .AddCommand)
+        }
+        let commands = m.settings.custom_commands
+        for at in 0..commands.len() {
+            ui_hline(mut v, "rule-$at", t.line)
+            ui_custom_command(mut v, at, commands[at].phrase, commands[at].action, m, t)
+        }
+    }
+}
+
+priv fn ui_custom_command(mut v: ui.View<UiMsg>, at: u64, phrase: str, action: str, m: UiModel, t: UiTheme) {
+    v.col("command-$at", ui.Box { gap: UI_XS, pad: ui.Insets.xy(0.0, UI_S) }) { mut v =>
+        ui_inline_row(mut v, "line") { mut v =>
+            ui_field(mut v, "field", "You say, e.g. next one", phrase, t) { move text => .CommandPhrase { at, text } }
+            if !t.narrow() {
+                ui_text(mut v, "arrow", "→", .Hug, ui_body(), t.muted)
+                ui_action_select(mut v, at, action, m, t)
+            }
+            ui_icon_button(mut v, "remove", .Trash, "Remove phrase", t, .RemoveCommand(at))
+        }
+        if t.narrow() {
+            v.row("does", ui.Box { justify: .End }) { mut v => ui_action_select(mut v, at, action, m, t) }
+        }
+    }
+}
+
+priv fn ui_action_select(mut v: ui.View<UiMsg>, at: u64, action: str, m: UiModel, t: UiTheme) {
+    ui_select(mut v, "Command", action, m.menu == .CommandAction(at), t, .Menu(.CommandAction(at))) { mut v =>
+        for name in ui_command_actions() {
+            ui_choice(mut v, name, name, name == action, t, .CommandAction { at, action: name.clone() })
+        }
+    }
+}

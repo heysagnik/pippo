@@ -47,13 +47,19 @@ priv fn ui_shell(m: UiModel, mut sh: ui.app.Shell<UiWin, UiMsg>) {
     }
 }
 
-/// Loads the fonts that sit in assets\fonts beside the program.
-priv fn ui_fonts(mut r: ui.app.Runner<UiWin, UiMsg>) needs { NativeHost, ui.WindowHost } {
-    let buffer = Vec.filled<u8>(1024, 0)
-    let len = NativeHost.exe_dir(mut buffer.items.slice_mut(0, 1024)).to_u64()
-    let folder = "${std.text.from_utf8_slice(buffer.view_of()[0..len]) ?? "."}\\assets\\fonts"
-    r.font(UI_FACE_REGULAR, "$folder\\InterVariable.ttf", 0)
-    r.font(UI_FACE_MEDIUM, "$folder\\InterVariable.ttf", 1)
+priv fn ui_extract_fonts(folder: str) -> bool needs { NativeHost } {
+    provide { std.mem.Arena } {
+        NativeHost.font_extract(std.ffi.CStr.from_str(folder) ?? c"") != 0
+    }
+}
+
+priv fn ui_fonts(mut r: ui.app.Runner<UiWin, UiMsg>, folder: str) needs { NativeHost, ui.WindowHost } {
+    if !ui_extract_fonts(folder) {
+        return
+    }
+    let font = "$folder\\fonts\\InterVariable.ttf"
+    r.font(UI_FACE_REGULAR, font, 0)
+    r.font(UI_FACE_MEDIUM, font, 1)
 }
 
 priv fn ui_list_mics() -> Vec<UiMic> needs { NativeHost } {
@@ -74,6 +80,14 @@ priv fn ui_choose_mic(settings: Settings) needs { NativeHost } {
     provide { std.mem.Arena } {
         NativeHost.mic_choose(std.ffi.CStr.from_str(settings.microphone) ?? c"", if settings.avoid_bluetooth { 1 } else { 0 })
     }
+}
+
+priv fn ui_show_notice(mut m: UiModel) needs { NativeHost } {
+    if m.notice.is_empty() {
+        return
+    }
+    let bytes = std.bytes.of_str(std.mem.replace(mut m.notice, ""))
+    NativeHost.notice(bytes.view_of())
 }
 
 /// Applies one message; true means the app should exit.
@@ -97,6 +111,7 @@ priv fn ui_apply(mut m: UiModel, move msg: UiMsg, configs: std.sync.Channel<AsrC
     if ui_mic_use(m) != mic_use {
         NativeHost.mic_keep(ui_mic_use(m))
     }
+    ui_show_notice(mut m)
     match move effect {
         .None => {},
         .Configure => {
@@ -193,16 +208,107 @@ priv fn ui_watch_controls(mut r: ui.app.Runner<UiWin, UiMsg>, mut m: UiModel) {
     }
 }
 
+priv fn ui_paste_into_box(mut r: ui.app.Runner<UiWin, UiMsg>, mut m: UiModel) needs { ui.WindowHost, std.sys.Fs } {
+    if m.pasting is .None {
+        return
+    }
+    let read = ""
+    let _ = r.with_window(.Main) { mut w => read = w.clipboard_read() ?? "" }
+    let _ = m.paste_into_box(read)
+    r.invalidate(.Main)
+}
+
+priv fn ui_over_focused(mut r: ui.app.Runner<UiWin, UiMsg>, x: f32, y: f32) -> bool {
+    let .Some(at) = r.find_slot(.Main) else { return false }
+    let taken = r.take_slot(at)
+    let .Some(slot) = move taken else { return false }
+    let over = slot.session.scene.rect_of(slot.session.scene.focused()) is .Some(rect) && x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h
+    r.restore_slot(at, move slot)
+    over
+}
+
+priv fn ui_select_on_double_click(mut r: ui.app.Runner<UiWin, UiMsg>) needs { NativeHost } {
+    let x: i32 = 0
+    let y: i32 = 0
+    if NativeHost.take_double_click(mut x, mut y) != 0 && ui_over_focused(mut r, x.to_f32(), y.to_f32()) {
+        NativeHost.select_all()
+    }
+}
+
+priv fn ui_app_line(at: u32) -> Option<UiApp> needs { NativeHost } {
+    let buffer = Vec.filled<u8>(512, 0)
+    let len = NativeHost.apps_line(at, mut buffer.items.slice_mut(0, 512)).to_u64()
+    let line = std.text.from_utf8_slice(buffer.view_of()[0..len]) ?? ""
+    let parts: Vec<str> = []
+    for part in line.split("\t") {
+        parts.push(part.clone())
+    }
+    if parts.len() != 2 {
+        return .None
+    }
+    .Some(UiApp { exe: std.text.lower(parts[0]), name: parts[1].clone(), at, image: ui.ImageId.none() })
+}
+
+priv fn ui_wants_icon(m: UiModel, at: u64) -> bool {
+    m.settings.paused_apps.contains(m.apps[at].exe) || ui_app_matches(m.apps, m.settings.paused_apps, m.pause_draft).contains(at)
+}
+
+priv fn ui_load_app_icons(mut r: ui.app.Runner<UiWin, UiMsg>, mut m: UiModel) needs { NativeHost, ui.WindowHost } {
+    let side = std.f32.round(UI_APP_ICON * NativeHost.dpi().to_f32() / 96.0).to_u32()
+    let bytes = side.to_u64() * side.to_u64() * 4
+    let buffer = Vec.filled<u8>(64 * 64 * 4, 0)
+    if bytes == 0 || bytes > buffer.len() {
+        return
+    }
+    for at in 0..m.apps.len() {
+        if (!m.apps[at].image.is_none() && m.apps[at].side == side) || !ui_wants_icon(m, at) {
+            continue
+        }
+        if NativeHost.apps_icon(m.apps[at].at, side, mut buffer.items.slice_mut(0, bytes)) == 0 {
+            continue
+        }
+        let image = m.apps[at].image
+        let _ = r.with_window(.Main) { mut w => image = w.replace_image(image, buffer.view_of()[0..bytes], side.to_u64(), side.to_u64()) }
+        if !image.is_none() {
+            m.apps[at].image = image
+            m.apps[at].side = side
+            r.invalidate(.Main)
+        }
+    }
+}
+
+priv fn ui_watch_apps(mut r: ui.app.Runner<UiWin, UiMsg>, mut m: UiModel) needs { NativeHost, ui.WindowHost } {
+    if !m.open || m.page != .Settings {
+        return
+    }
+    NativeHost.apps_scan()
+    let done = NativeHost.apps_done() != 0
+    let count = NativeHost.apps_count()
+    while m.apps.len() < count.to_u64() {
+        let at = m.apps.len().to_u32()
+        m.apps.push(ui_app_line(at) ?? UiApp { exe: "", name: "", at, image: ui.ImageId.none() })
+        r.invalidate(.Main)
+    }
+    if done != m.apps_ready {
+        m.apps_ready = done
+        r.invalidate(.Main)
+    }
+    ui_load_app_icons(mut r, mut m)
+}
+
 /// Runs the windows until Quit. Changes go out on
 /// `configs` and `orders`, models to download on `fetches`, and recordings to
 /// transcribe once more on `again`. The updater takes `updates` and reports on `states`.
 pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Channel<AsrConfig>, orders: std.sync.Channel<DriveOrder>, fetches: std.sync.Channel<SpeechFile>, again: std.sync.Channel<AsrAgain>, updates: std.sync.Channel<UpdateOrder>, states: std.sync.Channel<UpdateState>) needs { NativeHost, ui.WindowHost, std.sys.Fs, std.sys.Clock } {
     let m = UiModel.load(folder, ui_unix_ms())
+    m.gpu = NativeHost.gpu()
     m.settle_speech()
     if m.setup is .None {
         m.speech_next = .Some(m.settings.speech.clone())
     }
-    m.dark = NativeHost.dark_mode() != 0
+    m.follow_system_theme(NativeHost.dark_mode() != 0)
+    m.utc_offset_minutes = NativeHost.utc_offset_minutes().to_i64()
+    m.load_usage()
     m.still = NativeHost.still() != 0
     m.open = NativeHost.at_login() == 0 || m.setup is .Some(_)
     m.login = NativeHost.login_get() != 0
@@ -214,12 +320,13 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
     let _ = configs.try_send(m.config())
     let r = ui.app.Runner.open<UiWin, UiMsg>()
     defer r.close()
-    ui_fonts(mut r)
+    ui_fonts(mut r, folder)
     r.set_quit_policy(.Explicit)
     r.set_idle_wait_ms(UI_WAIT_MS)
     // Turns left until a reopened window exists and can be brought forward.
     let raise: u64 = 0
     let dressed = false
+    let dressed_dark = m.dark
     // The dots per inch the icon was uploaded for.
     let marks_dpi: u32 = 0
     let hud_until_ns: u64 = 0
@@ -235,8 +342,12 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
         }
     }) {
         if NativeHost.take_theme() != 0 {
+            m.follow_system_theme(NativeHost.dark_mode() != 0)
+            r.invalidate_all()
+        }
+        if m.dark != dressed_dark {
+            dressed_dark = m.dark
             dressed = false
-            m.dark = NativeHost.dark_mode() != 0
             r.invalidate_all()
         }
         if !dressed && m.open {
@@ -246,6 +357,9 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
             // The window took its images with it.
             m.marks = []
             marks_dpi = 0
+            for app in mut m.apps {
+                app.image = ui.ImageId.none()
+            }
         } else {
             let dpi = NativeHost.dpi()
             if dpi != 0 && dpi != marks_dpi && ui_load_marks(mut r, mut m, dpi) {
@@ -265,7 +379,7 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
             if msg is .Open {
                 dressed = false
                 raise = 2
-                m.dark = NativeHost.dark_mode() != 0
+                m.follow_system_theme(NativeHost.dark_mode() != 0)
                 m.still = NativeHost.still() != 0
             }
             if msg is .Level { .. } && m.overlay != .Listening {
@@ -273,13 +387,17 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
             }
             if msg is .Show(.Listening) {
                 dressed = false
-                m.dark = NativeHost.dark_mode() != 0
+                m.follow_system_theme(NativeHost.dark_mode() != 0)
                 m.still = NativeHost.still() != 0
                 m.wave = UiWave.new()
             }
             if ui_apply(mut m, move msg, configs, orders, fetches, again, updates) {
                 r.request_quit()
             }
+            r.invalidate_all()
+        }
+        if NativeHost.take_unlearn() != 0 {
+            let _ = ui_apply(mut m, .Unlearn, configs, orders, fetches, again, updates)
             r.invalidate_all()
         }
         loop {
@@ -307,6 +425,9 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
             }
         }
         ui_watch_controls(mut r, mut m)
+        ui_paste_into_box(mut r, mut m)
+        ui_select_on_double_click(mut r)
+        ui_watch_apps(mut r, mut m)
         let now_ns = r.now_ns()
         if now_ns - pruned_ns > UI_PRUNE_NS {
             pruned_ns = now_ns

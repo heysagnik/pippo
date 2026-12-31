@@ -1,0 +1,166 @@
+namespace pippo
+
+priv const AT_LEADS: str = " at add ad et "
+priv const RATE_WORDS: str = " rate rates raid red rat ray reich read "
+priv const SIGN_WORDS: str = " sign symbol "
+priv const LONE_MARKS: str = "|at the rate|at rate|at the rate of|at rate of|at the rate off|add the rate|add the rate of|add the rate off|add the read|attherate|adder rate|at sign|at symbol|add sign|add symbol|ad sign|et sign|"
+priv const NOT_BEFORE_SIGN: str = " the a an that this look looks looked looking stare stared staring point pointed stop stopped stay sits "
+priv const NOT_AFTER_SIGN: str = " in up off out on of language board boards post posts number "
+priv const MENTION_CUES: str = " type tag mention insert put write press "
+priv const NOT_A_HANDLE: str = " of off we they i you he she it which that this these those is as then and or the a an so to "
+
+@derive(Copy, Eq)
+pub enum AtKind {
+    Written,
+    Plain,
+    Rate,
+    RateOf,
+    Misheard,
+    Sign,
+}
+
+@derive(Copy)
+pub struct AtMark {
+    pub host: u64
+    pub skip: u64
+    pub kind: AtKind
+}
+
+pub fn word_gap(text: str, words: Vec<SpokenWord>, index: u64) -> str {
+    if index == 0 || index >= words.len() {
+        return ""
+    }
+    text[words[index - 1].to..words[index].from].clone()
+}
+
+priv fn at_joined(text: str, words: Vec<SpokenWord>, index: u64) -> bool {
+    let gap = word_gap(text, words, index)
+    index == 0 || gap == " " || gap == ", "
+}
+
+priv fn at_glued(word: str) -> bool {
+    word.len() > 4 && (word.starts_with("rate") || word.starts_with("sign")) && mail_host_is(word[4..word.len()].clone())
+}
+
+priv fn at_spoken(text: str, words: Vec<SpokenWord>, at: u64) -> Option<AtMark> {
+    let lead = words_lower_at(words, at)
+    let next = at + 1
+    if lead == "attherate" {
+        return .Some(AtMark { host: next, skip: 0, kind: .Rate })
+    }
+    if lead == "adder" && words_lower_at(words, next) == "rate" {
+        return .Some(AtMark { host: next + 1, skip: 0, kind: .Misheard })
+    }
+    if !words_list_has(AT_LEADS, lead) {
+        return .None
+    }
+    let article = words_lower_at(words, next) == "the"
+    if article {
+        next += 1
+    }
+    let word = words_lower_at(words, next)
+    if at_glued(word) {
+        return .Some(AtMark { host: next, skip: 4, kind: if word.starts_with("sign") { .Sign } else { .Rate } })
+    }
+    if words_list_has(SIGN_WORDS, word) {
+        return .Some(AtMark { host: next + 1, skip: 0, kind: if lead == "at" { .Sign } else { .Misheard } })
+    }
+    if !words_list_has(RATE_WORDS, word) {
+        return .None
+    }
+    let after = words_lower_at(words, next + 1)
+    let of = after == "of" || after == "off"
+    let exact = lead == "at" && word == "rate"
+    let kind: AtKind = if !exact { .Misheard } else if of { .RateOf } else { .Rate }
+    .Some(AtMark { host: if of { next + 2 } else { next + 1 }, skip: 0, kind })
+}
+
+priv fn at_stuck(word: str) -> bool {
+    word.len() > 2 && word.starts_with("at") && mail_host_is(word[2..word.len()].clone())
+}
+
+pub fn at_mark(text: str, words: Vec<SpokenWord>, at: u64) -> Option<AtMark> {
+    if at >= words.len() {
+        return .None
+    }
+    if word_gap(text, words, at).trim() == "@" {
+        return .Some(AtMark { host: at, skip: 0, kind: .Written })
+    }
+    if !at_joined(text, words, at) {
+        return .None
+    }
+    if at_stuck(words[at].lower) {
+        return .Some(AtMark { host: at, skip: 2, kind: .Plain })
+    }
+    if at_spoken(text, words, at) is .Some(mark) {
+        if mark.skip != 0 || at_joined(text, words, mark.host) {
+            return .Some(mark)
+        }
+        return .None
+    }
+    if words[at].lower == "at" && word_gap(text, words, at) == " " && word_gap(text, words, at + 1) == " " {
+        return .Some(AtMark { host: at + 1, skip: 0, kind: .Plain })
+    }
+    .None
+}
+
+pub fn at_alone(text: str) -> bool {
+    let words = words_split(text, WordRule { splits_on_punctuation: true })
+    if words.is_empty() {
+        let written = text.trim()
+        return written == "@." || written == "@!" || written == "@?"
+    }
+    let said: Vec<str> = []
+    for word in words {
+        said.push(word.lower.clone())
+    }
+    LONE_MARKS.contains("|${std.text.join(said, " ")}|")
+}
+
+priv fn at_sign_mention(text: str, words: Vec<SpokenWord>, start: u64) -> Option<WordEdit> {
+    let symbol = words_lower_at(words, start + 1)
+    if words[start].lower != "at" || word_gap(text, words, start + 1) != " " || !words_list_has(SIGN_WORDS, symbol) {
+        return .None
+    }
+    let before = if start == 0 { "" } else { words[start - 1].lower.clone() }
+    if words_list_has(NOT_BEFORE_SIGN, before) || (word_gap(text, words, start + 2) == " " && words_list_has(NOT_AFTER_SIGN, words_lower_at(words, start + 2))) {
+        return .None
+    }
+    .Some(WordEdit { word_count: 2, replacement: "@" })
+}
+
+priv fn at_mention_cued(words: Vec<SpokenWord>, start: u64) -> bool {
+    if start == 0 {
+        return false
+    }
+    let before = words[start - 1].lower.clone()
+    words_list_has(MENTION_CUES, before) || (before == "with" && start > 1 && words[start - 2].lower == "me")
+}
+
+priv fn at_rate_mention(text: str, words: Vec<SpokenWord>, start: u64) -> Option<WordEdit> {
+    if !at_mention_cued(words, start) {
+        return .None
+    }
+    let .Some(mark) = at_spoken(text, words, start) else {
+        return .None
+    }
+    if mark.kind != .Rate || mark.skip != 0 {
+        return .None
+    }
+    let count = mark.host - start
+    if word_gap(text, words, mark.host) != " " {
+        return .Some(WordEdit { word_count: count, replacement: "@" })
+    }
+    if words_list_has(NOT_A_HANDLE, words[mark.host].lower) {
+        return .None
+    }
+    .Some(WordEdit { word_count: count + 1, replacement: "@${text[words[mark.host].from..words[mark.host].to]}" })
+}
+
+pub fn at_mention_edit(text: str, words: Vec<SpokenWord>, start: u64) -> Option<WordEdit> {
+    let found = at_sign_mention(text, words, start)
+    if found.is_none() {
+        found = at_rate_mention(text, words, start)
+    }
+    found
+}

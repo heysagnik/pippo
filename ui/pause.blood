@@ -1,0 +1,158 @@
+namespace pippo
+
+priv const UI_SUGGESTIONS: u64 = 6
+pub const UI_APP_ICON: f32 = UI_ICON
+
+pub struct UiApp {
+    pub exe: str
+    pub name: str
+    pub at: u32
+    pub image: ui.ImageId
+    pub side: u32 = 0
+}
+
+pub fn ui_program_name(typed: str) -> str {
+    let name = std.text.lower(typed.trim())
+    if !name.is_empty() && !name.ends_with(".exe") {
+        name.push(".exe")
+    }
+    name
+}
+
+priv fn ui_app_rank(app: UiApp, wanted: str) -> Option<u64> {
+    let name = std.text.lower(app.name)
+    if name.starts_with(wanted) {
+        .Some(0)
+    } else if name.contains(" $wanted") || app.exe.starts_with(wanted) {
+        .Some(1)
+    } else if name.contains(wanted) || app.exe.contains(wanted) {
+        .Some(2)
+    } else {
+        .None
+    }
+}
+
+pub fn ui_app_matches(apps: Vec<UiApp>, paused: Vec<str>, typed: str) -> Vec<u64> {
+    let wanted = std.text.lower(typed.trim())
+    let found: Vec<u64> = []
+    if wanted.is_empty() {
+        return found
+    }
+    for rank in 0u64..3 {
+        for at in 0..apps.len() {
+            if found.len() < UI_SUGGESTIONS && !paused.contains(apps[at].exe) && ui_app_rank(apps[at], wanted) == .Some(rank) {
+                found.push(at)
+            }
+        }
+    }
+    found
+}
+
+pub fn ui_app_of(apps: Vec<UiApp>, exe: str) -> Option<u64> {
+    for at in 0..apps.len() {
+        if apps[at].exe == exe {
+            return .Some(at)
+        }
+    }
+    .None
+}
+
+pub fn UiModel.picked_app(m: UiModel) -> str {
+    let found = ui_app_matches(m.apps, m.settings.paused_apps, m.pause_draft)
+    if found.is_empty() {
+        return ui_program_name(m.pause_draft)
+    }
+    m.apps[found[std.num.min(m.pause_pick, found.len() - 1)]].exe.clone()
+}
+
+pub fn UiModel.move_pick(mut m: UiModel, down: bool) {
+    let count = ui_app_matches(m.apps, m.settings.paused_apps, m.pause_draft).len()
+    if count == 0 {
+        return
+    }
+    let now = std.num.min(m.pause_pick, count - 1)
+    m.pause_pick = (now + if down { 1 } else { count - 1 }) % count
+}
+
+priv fn ui_app_icon(mut v: ui.View<UiMsg>, apps: Vec<UiApp>, exe: str, t: UiTheme) {
+    let image = if ui_app_of(apps, exe) is .Some(at) { apps[at].image } else { ui.ImageId.none() }
+    v.row("mark", ui.Box { w: .Fixed { pt: UI_APP_ICON }, h: .Fixed { pt: UI_APP_ICON }, align: .Center, justify: .Center }) { mut v =>
+        if image.is_none() {
+            ui_icon(mut v, "icon", .AppWindow, t.muted)
+        } else {
+            v.image("icon", ui.Size { w: UI_APP_ICON, h: UI_APP_ICON }, image)
+        }
+    }
+}
+
+priv fn ui_app_name(apps: Vec<UiApp>, exe: str) -> str {
+    if ui_app_of(apps, exe) is .Some(at) { apps[at].name.clone() } else { exe.clone() }
+}
+
+pub fn ui_paused_apps(mut v: ui.View<UiMsg>, title: str, about: str, m: UiModel, t: UiTheme) {
+    ui_under_row(mut v, "PauseApps", title, about, t) { mut v =>
+        v.col("apps", ui.Box { gap: UI_S }) { mut v =>
+            ui_paused_list(mut v, m, t)
+            v.col("entry", ui.Box { gap: UI_XS }) { mut v =>
+                ui_pause_entry(mut v, m, t)
+                ui_pause_suggestions(mut v, m, t)
+            }
+        }
+    }
+}
+
+priv fn ui_paused_list(mut v: ui.View<UiMsg>, m: UiModel, t: UiTheme) {
+    for at in 0..m.settings.paused_apps.len() {
+        let exe = m.settings.paused_apps[at].clone()
+        let name = ui_app_name(m.apps, exe)
+        ui_inline_row(mut v, "paused-$at") { mut v =>
+            ui_app_icon(mut v, m.apps, exe, t)
+            ui_text(mut v, "name", name, .Fill, ui_body(), t.text)
+            ui_icon_button(mut v, "resume", .X, "Stop pausing in $name", t, .ResumeApp(at))
+        }
+    }
+}
+
+priv fn ui_pause_entry(mut v: ui.View<UiMsg>, m: UiModel, t: UiTheme) {
+    let draft = m.pause_draft.clone()
+    if !draft.trim().is_empty() {
+        v.key(.Down, ui.Mods {}, .PauseMove(true))
+        v.key(.Up, ui.Mods {}, .PauseMove(false))
+        v.key(.Enter, ui.Mods {}, .PauseApp(m.picked_app()))
+    }
+    ui_field(mut v, "field", "Type an app’s name", draft, t) { move text => .PauseDraft(text) }
+}
+
+priv fn ui_pause_suggestions(mut v: ui.View<UiMsg>, m: UiModel, t: UiTheme) {
+    let typed = m.pause_draft.trim()
+    if typed.is_empty() {
+        return
+    }
+    let found = ui_app_matches(m.apps, m.settings.paused_apps, typed)
+    let picked = m.picked_app()
+    ui_card(mut v, "matches", t) { mut v =>
+        for at in found {
+            let app = m.apps[at]
+            ui_pause_choice(mut v, m, app.exe.clone(), app.name.clone(), app.exe == picked, t)
+        }
+        if found.is_empty() {
+            if m.apps_ready {
+                let exe = ui_program_name(typed)
+                ui_pause_choice(mut v, m, exe, "Add $exe", true, t)
+            } else {
+                ui_text(mut v, "looking", "Looking for your apps…", .Fill, ui_small(), t.muted)
+            }
+        }
+    }
+}
+
+priv fn ui_pause_choice(mut v: ui.View<UiMsg>, m: UiModel, exe: str, label: str, picked: bool, t: UiTheme) {
+    let touch = ui_touch(mut v, exe, t)
+    let style = v.style(ui.Style { radius: UI_R - UI_XS, bg: .Some(if picked { t.lit } else { touch.tint(t) }) })
+    v.row(exe, ui.Box { style, h: .Fixed { pt: UI_CONTROL + UI_XS }, gap: UI_S, align: .Center, pad: ui.Insets.xy(UI_S, 0.0) }) { mut v =>
+        ui_app_icon(mut v, m.apps, exe, t)
+        ui_text(mut v, "name", label, .Fill, ui_body(), t.text)
+    }
+    v.on_click(.PauseApp(exe.clone()))
+    v.describe_label(label)
+}

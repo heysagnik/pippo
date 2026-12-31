@@ -131,6 +131,15 @@ uint32_t pippo_host_dark_mode(void) {
     return light == 0;
 }
 
+int32_t pippo_host_utc_offset_minutes(void) {
+    TIME_ZONE_INFORMATION zone;
+    DWORD kind = GetTimeZoneInformation(&zone);
+    LONG bias = zone.Bias;
+    if (kind == TIME_ZONE_ID_DAYLIGHT) bias += zone.DaylightBias;
+    if (kind == TIME_ZONE_ID_STANDARD) bias += zone.StandardBias;
+    return kind == TIME_ZONE_ID_INVALID ? 0 : -bias;
+}
+
 uint32_t pippo_host_work_height(void) {
     RECT area;
     if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0)) return 740;

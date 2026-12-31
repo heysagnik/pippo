@@ -1,0 +1,277 @@
+namespace pippo
+
+priv const LEARN_PHRASE: u64 = 3
+
+priv const LEARN_COMMON: str = " a about after again all also am an and any are as at back be because been before being best better big but by call came can cannot code come could day did do does done down each even every few find first for from get give go going good got great had has have he her here hers him his how i if in into is it its just keep know last left let like line little long look made make man many may me mean might more most much must my need never new next no not now of off ok okay old on once one only open or other our out over own part people please put read really right run said same saw say see seem send set she should show so some something still such sure take tell test than thank thanks that the their them then there these they thing think this those though through time to today tomorrow too two under up us use very want was way we week well went were what when where which while who why will with without work would write yes yet you your yours "
+
+priv fn learn_letters(words: Vec<LearnWord>) -> str {
+    let out = ""
+    for word in words {
+        for c in word.text.chars() {
+            if learn_is_word(c) {
+                std.text.push_char(mut out, std.text.lower_char(c))
+            }
+        }
+    }
+    out
+}
+
+priv fn learn_is_common(word: str) -> bool {
+    LEARN_COMMON.contains(" ${learn_lower(word)} ")
+}
+
+priv fn learn_all_common(words: Vec<LearnWord>) -> bool {
+    for word in words {
+        if !learn_is_common(word.text) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn learn_inner_capital(word: str) -> bool {
+    let first = true
+    let inner = false
+    let lower = false
+    for c in word.chars() {
+        inner = inner || (!first && proc_is_upper(c))
+        lower = lower || std.text.upper_char(c) != c
+        first = false
+    }
+    inner && lower
+}
+
+priv fn learn_letter_digit(word: str) -> bool {
+    let first = true
+    let lettered = false
+    for c in word.chars() {
+        if first {
+            lettered = std.text.is_alphabetic(c)
+            first = false
+        } else if lettered && c >= '0' && c <= '9' {
+            return true
+        }
+    }
+    false
+}
+
+priv fn learn_dotted(word: str) -> bool {
+    let chars = proc_chars(word)
+    for at in 1u64..chars.len() {
+        if at + 1 < chars.len() && chars[at] == '.' && std.text.upper_char(chars[at + 1]) != chars[at + 1] {
+            return true
+        }
+    }
+    false
+}
+
+priv fn learn_glued(words: Vec<LearnWord>) -> bool {
+    for word in words {
+        let after_stop = false
+        for c in word.text.chars() {
+            if after_stop && proc_is_upper(c) {
+                return true
+            }
+            after_stop = c == '.' || c == '!' || c == '?'
+        }
+    }
+    false
+}
+
+priv fn learn_distinct(words: Vec<LearnWord>) -> bool {
+    for word in words {
+        if learn_inner_capital(word.text) || learn_letter_digit(word.text) || learn_dotted(word.text) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn learn_named(words: Vec<LearnWord>) -> bool {
+    for word in words {
+        let chars = proc_chars(word.text)
+        if word.opens || chars.is_empty() || !proc_is_upper(chars[0]) || !proc_plain_case(chars, 0, chars.len()) || learn_is_common(word.text) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn learn_is_certain(heard: Vec<LearnWord>, written: Vec<LearnWord>) -> bool {
+    if learn_sound(proc_chars(learn_letters(heard))) != learn_sound(proc_chars(learn_letters(written))) {
+        return false
+    }
+    if learn_distinct(written) {
+        return !learn_all_common(heard)
+    }
+    learn_named(heard) && learn_named(written)
+}
+
+priv fn learn_is_punctuation(heard: Vec<LearnWord>, written: Vec<LearnWord>) -> bool {
+    if heard.len() != written.len() {
+        return false
+    }
+    for i in 0u64..heard.len() {
+        if learn_letters([learn_copy(heard[i])]) != learn_letters([learn_copy(written[i])]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn learn_copy(word: LearnWord) -> LearnWord {
+    LearnWord { text: word.text.clone(), opens: word.opens }
+}
+
+priv fn learn_is_fix(heard: Vec<LearnWord>, written: Vec<LearnWord>) -> bool {
+    let joined_heard = learn_letters(heard)
+    let joined_written = learn_letters(written)
+    let a = proc_chars(joined_heard)
+    let b = proc_chars(joined_written)
+    if a.len() < 2 || b.len() < 2 || !learn_has_letter(a) || !learn_has_letter(b) || learn_glued(written) {
+        return false
+    }
+    if learn_is_punctuation(heard, written) {
+        return learn_distinct(written) && !learn_distinct(heard)
+    }
+    if joined_heard == joined_written {
+        return true
+    }
+    if learn_all_common(heard) || learn_all_common(written) || learn_is_ending(joined_heard, joined_written) || learn_is_ending(joined_written, joined_heard) {
+        return false
+    }
+    let far = learn_distance(a, b)
+    let long = std.num.max<u64>(a.len(), b.len())
+    far * 5 <= long * 2 || (far * 5 <= long * 3 && learn_sound(a) == learn_sound(b))
+}
+
+priv fn learn_has_letter(word: Vec<std.text.Char>) -> bool {
+    for c in word {
+        if std.text.is_alphabetic(c) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn learn_is_ending(short: str, long: str) -> bool {
+    let endings: Vec<str> = ["s", "es", "d", "ed", "ing"]
+    for ending in endings {
+        if long == "$short$ending" {
+            return true
+        }
+    }
+    false
+}
+
+priv fn learn_distance(a: Vec<std.text.Char>, b: Vec<std.text.Char>) -> u64 {
+    let row: Vec<u64> = []
+    for j in 0u64..b.len() + 1 {
+        row.push(j)
+    }
+    for i in 0u64..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0u64..b.len() {
+            let swap = corner + if a[i] == b[j] { 0 } else { 1 }
+            corner = row[j + 1]
+            row[j + 1] = std.num.min<u64>(swap, std.num.min<u64>(row[j], corner) + 1)
+        }
+    }
+    row[b.len()]
+}
+
+priv fn learn_sound(word: Vec<std.text.Char>) -> str {
+    let out = ""
+    let last = std.text.Char(' ')
+    for i in 0u64..word.len() {
+        let c = word[i]
+        if c == 'c' || c == 'q' {
+            c = std.text.Char('k')
+        } else if c == 'd' {
+            c = std.text.Char('t')
+        } else if c == 'z' {
+            c = std.text.Char('s')
+        } else if c == 'p' && i + 1 < word.len() && word[i + 1] == 'h' {
+            c = std.text.Char('f')
+        }
+        let silent = i > 0 && (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'y' || c == 'h' || c == 'w')
+        if !silent && c != last {
+            std.text.push_char(mut out, c)
+            last = c
+        }
+    }
+    out
+}
+
+priv fn learn_phrase(words: Vec<LearnWord>) -> str {
+    let texts: Vec<str> = []
+    for word in words {
+        texts.push(word.text.clone())
+    }
+    std.text.join(texts, " ")
+}
+
+priv fn learn_slice(words: Vec<LearnWord>, from: u64, to: u64) -> Vec<LearnWord> {
+    let out: Vec<LearnWord> = []
+    for at in from..to {
+        out.push(learn_copy(words[at]))
+    }
+    out
+}
+
+priv fn learn_recased(old: str, new: str) -> bool {
+    old != new && learn_inner_capital(new) && !learn_inner_capital(old) && !learn_is_common(new)
+}
+
+priv fn learn_between(old: Vec<LearnWord>, new: Vec<LearnWord>) -> Vec<Correction> {
+    let .Some(pairs) = learn_pairs(old, new) else { return [] }
+    let fixes: Vec<Correction> = []
+    for pair in pairs {
+        if learn_recased(old[pair.old].text, new[pair.new].text) {
+            fixes.push(Correction { heard: learn_lower(old[pair.old].text), written: new[pair.new].text.clone(), sure: true })
+        }
+    }
+    let changed: u64 = 0
+    for change in learn_changes(pairs, old.len(), new.len()) {
+        let size = change.to - change.from
+        let width = change.end - change.begin
+        changed += size
+        if size == 0 || size > LEARN_PHRASE || width == 0 || width > LEARN_PHRASE {
+            continue
+        }
+        let heard = learn_slice(old, change.from, change.to)
+        let written = learn_slice(new, change.begin, change.end)
+        if learn_is_fix(heard, written) {
+            fixes.push(Correction { heard: learn_lower(learn_phrase(heard)), written: learn_phrase(written), sure: learn_is_certain(heard, written) })
+        }
+    }
+    if changed > 2 && changed * 2 > old.len() {
+        return []
+    }
+    fixes
+}
+
+pub fn learn_corrections(pasted: str, after: str) -> Vec<Correction> {
+    learn_between(learn_words(pasted), learn_words(after))
+}
+
+priv fn learn_edge_safe(old: Vec<LearnWord>, span: Vec<LearnWord>, fix: Correction) -> bool {
+    if old.is_empty() || span.is_empty() {
+        return false
+    }
+    let heard = fix.heard.clone()
+    let head = learn_lower(old[0].text)
+    let tail = learn_lower(old[old.len() - 1].text)
+    let first = heard.starts_with("$head ") && !learn_same(span[0].text, head)
+    let last = heard.ends_with(" $tail") && !learn_same(span[span.len() - 1].text, tail)
+    !first && !last
+}
+
+pub fn learn_in_field(pasted: str, field: str) -> Option<Vec<Correction>> {
+    let old = learn_words(pasted)
+    let .Some(span) = learn_region(old, learn_words(field)) else { return .None }
+    let fixes = learn_between(old, span)
+    fixes.retain { fix => learn_edge_safe(old, span, fix) }
+    .Some(fixes)
+}

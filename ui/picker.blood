@@ -1,0 +1,83 @@
+namespace pippo
+
+priv const UI_WAIT_W: f32 = 72.0
+priv const UI_WRONG_MOST: u64 = 500
+
+pub fn ui_wait_text(ms: u64) -> str {
+    if ms == 0 {
+        "No wait"
+    } else if ms < 950 {
+        "0.${(ms + 50) / 100} s wait"
+    } else {
+        "${(ms + 500) / 1000} s wait"
+    }
+}
+
+pub fn ui_wrong_text(tenths: u64) -> str {
+    if tenths >= UI_WRONG_MOST { "Mostly wrong" } else { "${(tenths + 5) / 10} in 100 wrong" }
+}
+
+priv fn ui_pick_figures(mut v: ui.View<UiMsg>, pick: UiPick, t: UiTheme) {
+    if pick.wait_ms is .None && pick.wrong is .None {
+        return
+    }
+    v.row("figures", ui.Box { gap: UI_S }) { mut v =>
+        if pick.wait_ms is .Some(ms) {
+            ui_text(mut v, "wait", ui_wait_text(ms), .Fixed { pt: UI_WAIT_W }, ui_small(), t.muted)
+        }
+        if pick.wrong is .Some(wrong) {
+            ui_text(mut v, "wrong", ui_wrong_text(wrong), .Fill, ui_small(), t.muted)
+        }
+    }
+}
+
+priv fn ui_pick_actions(mut v: ui.View<UiMsg>, pick: UiPick, m: UiModel, t: UiTheme) {
+    v.row("actions", ui.Box { w: .Hug, h: .Fixed { pt: UI_CONTROL }, gap: UI_S, align: .Center }) { mut v =>
+        match pick.state {
+            .InUse => {
+                ui_icon(mut v, "check", .Check, t.accent)
+                ui_text(mut v, "state", "In use", .Hug, ui_body(), t.text)
+            },
+            .Loading => ui_text(mut v, "state", "Loading…", .Hug, ui_body(), t.muted),
+            .Fetching => {
+                ui_text(mut v, "state", "${m.download_percent()}%", .Hug, ui_body(), t.muted)
+                ui_button(mut v, "cancel", "Cancel", t, t.text, .CancelDownload)
+            },
+            .Here => {
+                if pick.delete is .Some(msg) {
+                    ui_icon_button(mut v, "delete", .Trash, "Delete ${pick.name}", t, msg.clone())
+                }
+                ui_button(mut v, "use", "Use", t, t.text, pick.use_it.clone())
+            },
+            .Absent => {
+                if m.download is .None && pick.fetch is .Some(msg) {
+                    ui_button(mut v, "download", "Download ${library_size(pick.bytes)}", t, t.text, msg.clone())
+                }
+            },
+        }
+    }
+}
+
+priv fn ui_pick_row(mut v: ui.View<UiMsg>, pick: UiPick, m: UiModel, t: UiTheme) {
+    v.row(pick.key, ui.Box { gap: UI_M, align: .Center, pad: ui.Insets.xy(0.0, UI_ROW_PAD) }) { mut v =>
+        v.col("copy", ui.Box { gap: 2.0 }) { mut v =>
+            ui_text(mut v, "name", pick.name, .Fill, ui_strong(), t.text)
+            if !pick.detail.is_empty() {
+                ui_text(mut v, "detail", pick.detail, .Fill, ui_prose(), t.muted)
+            }
+            ui_pick_figures(mut v, pick, t)
+        }
+        ui_pick_actions(mut v, pick, m, t)
+    }
+}
+
+pub fn ui_pick_list(mut v: ui.View<UiMsg>, key: str, picks: Vec<UiPick>, m: UiModel, t: UiTheme) {
+    v.col(key, ui.Box {}) { mut v =>
+        for at in 0..picks.len() {
+            if at > 0 {
+                ui_hline(mut v, "rule-$at", t.line)
+            }
+            ui_pick_row(mut v, picks[at], m, t)
+        }
+    }
+}

@@ -1,0 +1,45 @@
+namespace pippo
+
+pub fn formats_apply(text: str) -> str {
+    if at_alone(text) {
+        return "@"
+    }
+    let words = words_split(text, WordRule { splits_on_punctuation: true })
+    let formatted = ""
+    let copied: u64 = 0
+    let index: u64 = 0
+    while index < words.len() {
+        if formats_edit_at(text, words, index) is .Some(edit) {
+            if !edit.replacement.is_empty() {
+                formatted.push(text[copied..words[index].from])
+                formatted.push(edit.replacement)
+                copied = words[index + edit.word_count - 1].to
+            }
+            index += edit.word_count
+        } else {
+            index += 1
+        }
+    }
+    formatted.push(text[copied..text.len()])
+    maths_apply(formatted)
+}
+
+priv fn formats_edit_at(text: str, words: Vec<SpokenWord>, index: u64) -> Option<WordEdit> {
+    let found = email_edit(text, words, index)
+    if found.is_none() {
+        found = link_edit(text, words, index)
+    }
+    if found.is_none() {
+        found = at_mention_edit(text, words, index)
+    }
+    if found.is_none() {
+        found = path_edit(text, words, index)
+    }
+    if found.is_none() {
+        found = file_name_edit(text, words, index)
+    }
+    if found.is_none() {
+        found = number_edit(text, words, index)
+    }
+    found
+}

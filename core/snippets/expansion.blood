@@ -1,0 +1,222 @@
+namespace pippo
+
+@derive(Eq, Show)
+pub struct Expanded {
+    pub text: str
+    pub verbatim: bool
+}
+
+priv struct SnippetPhrase {
+    said: Vec<std.text.Char>
+    item: u64
+}
+
+@derive(Copy)
+priv struct SnippetHit {
+    end: u64
+    item: u64
+}
+
+priv fn snippet_phrases(items: Vec<Snippet>) -> Vec<SnippetPhrase> {
+    let phrases: Vec<SnippetPhrase> = []
+    for i in 0u64..items.len() {
+        let said = snippet_normal(items[i].phrase)
+        if !said.is_empty() && !items[i].text.is_empty() {
+            phrases.push(SnippetPhrase { said, item: i })
+        }
+    }
+    phrases.sort_by({ a, b => b.said.len().cmp(a.said.len()) })
+    phrases
+}
+
+priv fn snippet_squash(chars: Vec<std.text.Char>, from: u64) -> str {
+    let out = ""
+    for i in from..chars.len() {
+        let c = chars[i]
+        let spacing = c == ' ' || c == '-' || (snippet_is_punct(c) && (i + 1 == chars.len() || chars[i + 1] == ' '))
+        if !spacing {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+priv fn snippet_whole(phrases: Vec<SnippetPhrase>, text: str) -> Option<u64> {
+    let whole = snippet_normal(text)
+    let asked = snippet_after_insert(whole, 0)
+    let said = snippet_squash(whole, 0)
+    let wanted = if asked > 0 { snippet_squash(whole, asked) } else { "" }
+    for phrase in phrases {
+        if proc_same(whole, 0, whole.len(), phrase.said) || (asked > 0 && proc_same(whole, asked, whole.len(), phrase.said)) {
+            return .Some(phrase.item)
+        }
+    }
+    for phrase in phrases {
+        let squashed = snippet_squash(phrase.said, 0)
+        if !squashed.is_empty() && (squashed == said || squashed == wanted) {
+            return .Some(phrase.item)
+        }
+    }
+    .None
+}
+
+pub fn snippets_whole(items: Vec<Snippet>, text: str) -> Option<str> {
+    if snippet_whole(snippet_phrases(items), text) is .Some(item) {
+        return .Some(items[item].text.clone())
+    }
+    .None
+}
+
+priv fn snippet_inserted(chars: Vec<std.text.Char>, at: u64, phrases: Vec<SnippetPhrase>) -> Option<SnippetHit> {
+    let after = snippet_after_insert(chars, at)
+    if after == at {
+        return .None
+    }
+    for phrase in phrases {
+        let end = snippet_match(chars, after, phrase.said)
+        if end != after {
+            return .Some(SnippetHit { end, item: phrase.item })
+        }
+    }
+    .None
+}
+
+priv fn snippet_skip_punctuation(chars: Vec<std.text.Char>, from: u64, inserted: str) -> u64 {
+    let at = from
+    if snippet_ends_punctuated(inserted) {
+        while at < chars.len() && snippet_is_punct(chars[at]) {
+            at += 1
+        }
+    }
+    at
+}
+
+pub fn snippets_expand(items: Vec<Snippet>, text: str) -> Expanded {
+    let phrases = snippet_phrases(items)
+    if snippet_whole(phrases, text) is .Some(item) {
+        return Expanded { text: items[item].text.clone(), verbatim: true }
+    }
+    let chars = proc_chars(text)
+    let expanded = ""
+    let verbatim = false
+    let at: u64 = 0
+    while at < chars.len() {
+        if snippet_inserted(chars, at, phrases) is .Some(hit) {
+            if at == 0 {
+                verbatim = true
+            }
+            expanded.push(items[hit.item].text)
+            at = snippet_skip_punctuation(chars, hit.end, items[hit.item].text)
+        } else {
+            std.text.push_char(mut expanded, chars[at])
+            at += 1
+        }
+    }
+    Expanded { text: expanded, verbatim }
+}
+
+priv fn snippet_fold(c: std.text.Char) -> std.text.Char {
+    if c == 0x2019 {
+        return std.text.Char('\'')
+    }
+    std.text.lower_char(c)
+}
+
+priv fn snippet_is_punct(c: std.text.Char) -> bool {
+    c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?' || c == 0x2026 || c == 0x0964 || c == 0x06D4 || c == 0x061F || c == 0x060C || c == 0x3001 || c == 0x3002 || c == 0xFF01 || c == 0xFF0C || c == 0xFF1F
+}
+
+priv fn snippet_is_around(c: std.text.Char) -> bool {
+    std.text.is_whitespace(c) || snippet_is_punct(c) || c == '"' || c == '\'' || c == 0x2018 || c == 0x2019 || c == 0x201C || c == 0x201D
+}
+
+priv fn snippet_normal(text: str) -> Vec<std.text.Char> {
+    let chars = proc_chars(text)
+    let from: u64 = 0
+    let to = chars.len()
+    while from < to && snippet_is_around(chars[from]) {
+        from += 1
+    }
+    while to > from && snippet_is_around(chars[to - 1]) {
+        to -= 1
+    }
+    let normal: Vec<std.text.Char> = []
+    for i in from..to {
+        if !std.text.is_whitespace(chars[i]) {
+            normal.push(snippet_fold(chars[i]))
+        } else if !std.text.is_whitespace(chars[i - 1]) {
+            normal.push(std.text.Char(' '))
+        }
+    }
+    normal
+}
+
+priv fn snippet_ends_word(chars: Vec<std.text.Char>, at: u64) -> bool {
+    if at >= chars.len() {
+        return true
+    }
+    if proc_is_word(chars[at]) {
+        return false
+    }
+    !(proc_joins(chars[at]) && at + 1 < chars.len() && proc_is_word(chars[at + 1]))
+}
+
+priv fn snippet_inside_word(chars: Vec<std.text.Char>, at: u64) -> bool {
+    (at > 0 && proc_is_word(chars[at - 1])) || (at > 1 && proc_joins(chars[at - 1]) && proc_is_word(chars[at - 2]))
+}
+
+priv fn snippet_after_insert(chars: Vec<std.text.Char>, at: u64) -> u64 {
+    if snippet_inside_word(chars, at) {
+        return at
+    }
+    let end = at
+    for c in "insert".chars() {
+        if end >= chars.len() || snippet_fold(chars[end]) != c {
+            return at
+        }
+        end += 1
+    }
+    if end < chars.len() && (chars[end] == ',' || chars[end] == ':' || (at == 0 && chars[end] == '.')) {
+        end += 1
+    }
+    let spaces = end
+    while end < chars.len() && std.text.is_whitespace(chars[end]) {
+        end += 1
+    }
+    if end == spaces {
+        return at
+    }
+    end
+}
+
+priv fn snippet_splits(c: std.text.Char) -> bool { c == '-' || std.text.is_whitespace(c) }
+
+priv fn snippet_match(chars: Vec<std.text.Char>, from: u64, said: Vec<std.text.Char>) -> u64 {
+    let at = from
+    for c in said {
+        if c == ' ' || c == '-' {
+            continue
+        }
+        while at > from && at < chars.len() && snippet_splits(chars[at]) {
+            at += 1
+        }
+        if at >= chars.len() || snippet_fold(chars[at]) != c {
+            return from
+        }
+        at += 1
+    }
+    if at > from && proc_is_word(said[said.len() - 1]) && !snippet_ends_word(chars, at) {
+        return from
+    }
+    at
+}
+
+priv fn snippet_ends_punctuated(text: str) -> bool {
+    let punctuated = false
+    for c in text.chars() {
+        if !std.text.is_whitespace(c) {
+            punctuated = snippet_is_punct(c)
+        }
+    }
+    punctuated
+}

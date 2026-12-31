@@ -1,0 +1,132 @@
+namespace pippo
+
+pub fn ui_command_actions() -> Vec<str> {
+    [
+        "new line", "new paragraph", "new bullet", "scratch that", "delete last sentence", "delete last word", "backspace",
+        "uppercase that", "lowercase that", "put that in quotes", "put that in brackets", "no space", "all caps", "comma", "full stop", "question mark",
+        "exclamation mark", "colon", "semicolon", "at sign", "underscore", "forward slash", "backslash",
+        "hyphen", "dash", "ampersand", "asterisk", "equals sign", "plus sign", "dollar sign", "hashtag sign",
+        "percent sign", "degree sign", "ellipsis", "smiley face", "frowny face", "winky face", "open quote",
+        "close quote", "open bracket", "close bracket", "open paren", "close paren", "caps on", "caps off",
+    ]
+}
+
+pub struct UiSay {
+    pub say: str
+    pub also: str
+    pub does: str
+}
+
+pub struct UiCheat {
+    pub tab: str
+    pub rule: str
+    pub rows: Vec<UiSay>
+}
+
+priv fn ui_say(say: str, also: str, does: str) -> UiSay { UiSay { say: say.clone(), also: also.clone(), does: does.clone() } }
+
+pub fn ui_cheats() -> Vec<UiCheat> {
+    [
+        UiCheat {
+            tab: "Lines",
+            rule: "Pause a little before and after.",
+            rows: [
+                ui_say("new line", "newline, next line, go to the next line", "Starts a new line"),
+                ui_say("new paragraph", "next paragraph, start a new paragraph", "Leaves an empty line"),
+                ui_say("new bullet", "bullet point", "Starts a “- ” line"),
+                ui_say("scratch that", "delete that, undo that, erase that, strike that, revert", "Removes the last sentence. On its own, undoes the last paste."),
+                ui_say("backspace", "back space, backspace twice", "Said on its own, removes one character of what pippo typed."),
+                ui_say("delete last sentence", "delete previous sentence", "Removes the last sentence. Also works on its own."),
+                ui_say("delete last word", "delete the last word", "Removes the last word. Also works on its own."),
+                ui_say("uppercase that", "", "Last sentence in capitals"),
+                ui_say("lowercase that", "", "Last sentence in small letters"),
+                ui_say("put that in quotes", "put that in inverted commas", "Quotes the last sentence"),
+                ui_say("put that in brackets", "put that in parentheses", "Brackets the last sentence"),
+            ],
+        },
+        UiCheat {
+            tab: "Spacing",
+            rule: "Pause before the command.",
+            rows: [
+                ui_say("all caps", "", "Next word in capitals"),
+                ui_say("no space", "", "Joins two words"),
+            ],
+        },
+        UiCheat {
+            tab: "Punctuation",
+            rule: "Pause around it, or say it at the end.",
+            rows: [
+                ui_say("comma", "", ","),
+                ui_say("full stop", "", "."),
+                ui_say("question mark", "", "?"),
+                ui_say("exclamation mark", "exclamation point, exclamation sign", "!"),
+                ui_say("colon", "", ":"),
+                ui_say("semicolon", "", ";"),
+            ],
+        },
+        UiCheat {
+            tab: "Symbols",
+            rule: "Pause a little before and after.",
+            rows: [
+                ui_say("at sign", "at the rate", "@"),
+                ui_say("underscore", "", "_"),
+                ui_say("forward slash", "", "/"),
+                ui_say("backslash", "", "\\"),
+                ui_say("hyphen", "", "a-b"),
+                ui_say("dash", "", "a - b"),
+                ui_say("ampersand", "", "&"),
+                ui_say("asterisk", "", "*"),
+                ui_say("equals sign", "", "="),
+                ui_say("plus sign", "", "+"),
+                ui_say("dollar sign", "", "$5"),
+                ui_say("hashtag sign", "number sign", "#tag"),
+                ui_say("percent sign", "", "%"),
+                ui_say("degree sign", "", "°"),
+                ui_say("ellipsis", "dot dot dot", "..."),
+                ui_say("smiley face", "", ":)"),
+                ui_say("frowny face", "", ":("),
+                ui_say("winky face", "", ";)"),
+            ],
+        },
+        UiCheat {
+            tab: "Brackets",
+            rule: "Say both the opening and the closing words.",
+            rows: [
+                ui_say("open quote, close quote", "quote, end quote, inverted commas start, inverted commas end", "\"…\""),
+                ui_say("open bracket, close bracket", "bracket start, bracket end", "(…)"),
+                ui_say("open paren, close paren", "open parenthesis, close parenthesis", "(…)"),
+                ui_say("caps on, caps off", "", "Capitals On Each Word"),
+            ],
+        },
+    ]
+}
+
+pub fn ui_extras() -> Vec<UiCheat> {
+    [
+        UiCheat {
+            tab: "Fixes",
+            rule: "Say “no no” or “sorry”, then the right words.",
+            rows: [
+                ui_say("meet at five, no no, meet at six", "", "Meet at six"),
+                ui_say("meet at 6, sorry, 5", "", "Meet at 5"),
+            ],
+        },
+        UiCheat {
+            tab: "Maths",
+            rule: "Say it between two numbers.",
+            rows: [
+                ui_say("into, times, multiplied by", "", "×"),
+                ui_say("divided by", "", "÷"),
+                ui_say("plus, minus, equals", "", "+ - ="),
+            ],
+        },
+    ]
+}
+
+pub fn ui_command_groups() -> Vec<UiCheat> {
+    let groups = ui_cheats()
+    for group in move ui_extras() {
+        groups.push(move group)
+    }
+    groups
+}

@@ -35,6 +35,85 @@ pub fn fetch_install(packed: [u8], sha256: str, path: str) -> FetchResult needs 
     }
 }
 
+priv fn fetch_to(url: str, path: str) -> i32 needs { NativeHost } {
+    provide { std.mem.Arena } {
+        try {
+            NativeHost.download(std.ffi.CStr.from_str(url)?, std.ffi.CStr.from_str(path)?)
+        } catch {
+            std.Malformed { .. } => 1,
+        }
+    }
+}
+
+priv fn fetch_problem(code: i32) -> FetchResult {
+    match code {
+        2 => .Cancelled,
+        3 => .Unsaved,
+        _ => .Offline,
+    }
+}
+
+priv fn fetch_matches(path: str, sha256: str) -> bool needs { NativeHost } {
+    let wanted = std.bytes.Bytes.new()
+    let _ = wanted.push_hex_decoded(sha256) ?? 0
+    let found = Vec.filled<u8>(32, 0)
+    let hashed = provide { std.mem.Arena } {
+        try {
+            NativeHost.file_sha256(std.ffi.CStr.from_str(path)?, mut found.items.slice_mut(0, 32))
+        } catch {
+            std.Malformed { .. } => 0,
+        }
+    }
+    hashed != 0 && wanted.view_of() == found.view_of()
+}
+
+priv fn fetch_unpack(archive: str, into: str) -> bool needs { NativeHost } {
+    provide { std.mem.Arena } {
+        try {
+            NativeHost.unpack(std.ffi.CStr.from_str(archive)?, std.ffi.CStr.from_str(into)?) != 0
+        } catch {
+            std.Malformed { .. } => false,
+        }
+    }
+}
+
+priv fn fetch_folder(path: str) -> Option<str> {
+    for ending in [".zip", ".tar.gz"] {
+        if path.ends_with(ending) {
+            return .Some(path[0..path.len() - ending.len()].clone())
+        }
+    }
+    .None
+}
+
+priv fn fetch_keep(order: SpeechFile, part: str, path: str) -> FetchResult needs { NativeHost, std.sys.Fs } {
+    if fetch_folder(order.name) is .None {
+        return try {
+            std.sys.Fs.rename(part, path)?
+            .Done
+        } catch {
+            std.sys.IoError { .. } => .Unsaved,
+        }
+    }
+    let into = fetch_folder(path) ?? path.clone()
+    if fetch_unpack(part, into) { .Done } else { .Unsaved }
+}
+
+priv fn fetch_whole(folder: str, order: SpeechFile) -> FetchResult needs { NativeHost, std.sys.Fs } {
+    let path = speech_file_path(folder, order.name)
+    let part = "$path.part"
+    let code = fetch_to(order.url, part)
+    let result: FetchResult = if code != 0 {
+        fetch_problem(code)
+    } else if !fetch_matches(part, order.sha256) {
+        .Damaged
+    } else {
+        fetch_keep(order, part, path)
+    }
+    let _ = try std.sys.Fs.remove(part)
+    result
+}
+
 priv fn fetch_one(folder: str, order: SpeechFile) -> FetchResult needs { NativeHost, std.sys.Fs } {
     let path = speech_file_path(folder, order.name)
     let packed = "$path.gz"
@@ -42,13 +121,10 @@ priv fn fetch_one(folder: str, order: SpeechFile) -> FetchResult needs { NativeH
     if made is .Err(_) {
         return .Unsaved
     }
-    let code = provide { std.mem.Arena } {
-        try {
-            NativeHost.download(std.ffi.CStr.from_str("$SPEECH_SOURCE/${order.name}.gz")?, std.ffi.CStr.from_str(packed)?)
-        } catch {
-            std.Malformed { .. } => 1,
-        }
+    if !order.url.is_empty() {
+        return fetch_whole(folder, order)
     }
+    let code = fetch_to("$SPEECH_SOURCE/${order.name}.gz", packed)
     let result: FetchResult = match code {
         0 => try {
             let bytes = std.sys.Fs.read(packed)?
@@ -56,9 +132,7 @@ priv fn fetch_one(folder: str, order: SpeechFile) -> FetchResult needs { NativeH
         } catch {
             std.sys.IoError { .. } => .Unsaved,
         },
-        2 => .Cancelled,
-        3 => .Unsaved,
-        _ => .Offline,
+        _ => fetch_problem(code),
     }
     let _ = try std.sys.Fs.remove(packed)
     result

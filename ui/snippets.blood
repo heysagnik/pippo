@@ -1,0 +1,77 @@
+namespace pippo
+
+pub fn ui_snippet_examples() -> Vec<Snippet> {
+    [
+        Snippet { phrase: "my email", text: "name@example.com" },
+        Snippet { phrase: "my address", text: "12 Park Street\nSpringfield 12345" },
+        Snippet { phrase: "my sign off", text: "Best regards,\nYour name" },
+    ]
+}
+
+pub fn ui_snippets_page(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
+    for at in 0..m.snippets.items.len() {
+        ui_snippet_card(m, mut v, at, t)
+    }
+    ui_left_button(mut v, "add", "button", "Add snippet", t, .AddSnippet)
+    if m.snippets.items.is_empty() {
+        ui_examples(mut v, t)
+    } else {
+        ui_text(mut v, "tip", "Tip: say “insert” and the phrase to use it mid-sentence.", .Fill, ui_small(), t.muted)
+    }
+}
+
+priv fn ui_examples(mut v: ui.View<UiMsg>, t: UiTheme) {
+    ui_section(mut v, "examples", "Examples to start with", UI_S, t) { mut v =>
+        ui_card(mut v, "card", t) { mut v =>
+            let examples = ui_snippet_examples()
+            for at in 0..examples.len() {
+                if at > 0 {
+                    ui_hline(mut v, "rule-$at", t.line)
+                }
+                ui_example(mut v, at, examples[at].phrase, examples[at].text, t)
+            }
+        }
+    }
+}
+
+priv fn ui_example(mut v: ui.View<UiMsg>, at: u64, phrase: str, text: str, t: UiTheme) {
+    ui_row(mut v, "example-$at", phrase, text, t.muted, t) { mut v =>
+        ui_button(mut v, "use", "Add", t, t.text, .AddExample(at))
+    }
+}
+
+priv fn ui_snippet_card(m: UiModel, mut v: ui.View<UiMsg>, at: u64, t: UiTheme) {
+    let phrase = m.snippets.items[at].phrase.clone()
+    ui_card(mut v, "snippet-$at", t) { mut v =>
+        v.col("body", ui.Box { pad: ui.Insets.xy(0.0, UI_M) }) { mut v =>
+            if t.narrow() {
+                v.col("stacked", ui.Box { gap: UI_S }) { mut v =>
+                    ui_snippet_phrase(mut v, at, phrase, t)
+                    ui_snippet_text(m, mut v, at, t)
+                }
+            } else {
+                v.row("sides", ui.Box { gap: UI_L }) { mut v =>
+                    v.col("say", ui.Box { w: .Fixed { pt: 208.0 } }) { mut v => ui_snippet_phrase(mut v, at, phrase, t) }
+                    v.col("types", ui.Box {}) { mut v => ui_snippet_text(m, mut v, at, t) }
+                }
+            }
+        }
+    }
+}
+
+priv fn ui_snippet_phrase(mut v: ui.View<UiMsg>, at: u64, phrase: str, t: UiTheme) {
+    v.col("phrase", ui.Box { gap: UI_XS }) { mut v =>
+        ui_text(mut v, "label", "You say", .Fill, ui_small(), t.muted)
+        ui_inline_row(mut v, "line") { mut v =>
+            ui_field(mut v, "field", "my email", phrase, t) { move text => .SnippetPhrase { at, text } }
+            ui_icon_button(mut v, "remove", .Trash, "Remove snippet", t, .RemoveSnippet(at))
+        }
+    }
+}
+
+priv fn ui_snippet_text(m: UiModel, mut v: ui.View<UiMsg>, at: u64, t: UiTheme) {
+    v.col("text", ui.Box { gap: UI_XS }) { mut v =>
+        ui_text(mut v, "label", "It types", .Fill, ui_small(), t.muted)
+        ui_text_box(m, mut v, .Snippet(at), "name@example.com", m.snippets.items[at].text, t)
+    }
+}

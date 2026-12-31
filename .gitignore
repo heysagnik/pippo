@@ -8,3 +8,4 @@
 *.obj
 /pippo
 vendor/
+platform/native/font_blob.*
