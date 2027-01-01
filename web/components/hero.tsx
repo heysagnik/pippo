@@ -83,8 +83,8 @@ export function Hero({ repo }: { repo: string }) {
           Hold Left Alt and talk. pippo types it into the app you are in, and your voice never leaves your computer.
         </p>
         <div className="flex w-full flex-col justify-center gap-3 sm:w-auto sm:flex-row">
-          <a href="/download" className="inline-flex min-h-13 items-center justify-center btn-solid px-7 font-medium">Download for Windows</a>
-          <a href={repo} className="inline-flex min-h-13 items-center justify-center btn-soft px-7 font-medium">View on GitHub</a>
+          <a href="/download" data-event="download_click" data-from="hero" className="inline-flex min-h-13 items-center justify-center btn-solid px-7 font-medium">Download for Windows</a>
+          <a href={repo} data-event="github_click" data-from="hero" className="inline-flex min-h-13 items-center justify-center btn-soft px-7 font-medium">View on GitHub</a>
         </div>
         <p className="text-sm text-muted">Free and open source. On Windows now, with macOS and Linux coming</p>
       </div>

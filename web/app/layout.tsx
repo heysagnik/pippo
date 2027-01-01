@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
+import { Analytics } from '@/components/analytics';
 import './globals.css';
 import { DESCRIPTION, REPO, DOWNLOAD, SITE_URL, TITLE } from './site';
 
@@ -46,6 +47,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={inter.variable}>
       <body className="bg-canvas font-sans text-[17px] leading-relaxed text-ink antialiased">
         {children}
+        <Analytics />
+        <script async defer src="https://diy-analytics.vercel.app/api/tracker.js?site-id=site_pff3s873lz59zvaw" />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(app) }} />
       </body>
     </html>

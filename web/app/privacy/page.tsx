@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 const sections: { title: string; text?: string; items?: string[] }[] = [
   {
     title: 'In short',
-    text: 'Your speech is turned into text on your own computer. pippo has no account, no advertising and no analytics, and it does not send your audio, your text or your keystrokes to us or to anyone else.',
+    text: 'Your speech is turned into text on your own computer. The pippo app has no account, no advertising and no analytics, and it does not send your audio, your text or your keystrokes to us or to anyone else.',
   },
   {
     title: 'Microphone',
@@ -59,7 +59,12 @@ const sections: { title: string; text?: string; items?: string[] }[] = [
   },
   {
     title: 'This website',
-    text: 'This site sets no cookies and runs no analytics. The company hosting it may keep ordinary server logs, such as IP addresses.',
+    items: [
+      'This site sets no cookies. It uses diy-analytics to count visits and see which buttons are used.',
+      'It records the pages you view, the site that sent you, campaign tags in the address, your browser, operating system and device type, clicks on download and GitHub links, page speed, and errors on the page with the steps that led to them.',
+      'It keeps a random visitor ID in your browser’s local storage, and a session ID until you close the tab. Clearing this site’s data removes them.',
+      'The analytics server and the company hosting this site receive your IP address and ordinary request details, and may log them.',
+    ],
   },
 ];
 

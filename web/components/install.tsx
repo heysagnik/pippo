@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { track } from './analytics';
 
 // The pictures use the Windows typeface, as the real screens do.
 const windows = 'font-[Segoe_UI,system-ui,sans-serif] text-[12px] leading-4 text-ink';
@@ -154,7 +155,10 @@ function Step({ n, title, children, picture }: { n: number; title: string; child
 export function Install({ download }: { download: string }) {
   useEffect(() => {
     // The file is served as an attachment, so the page stays put while it downloads.
-    const timer = window.setTimeout(() => window.location.assign(download), 800);
+    const timer = window.setTimeout(() => {
+      track('installer_download', { from: 'auto' });
+      window.location.assign(download);
+    }, 800);
     return () => window.clearTimeout(timer);
   }, [download]);
 
@@ -162,7 +166,7 @@ export function Install({ download }: { download: string }) {
     <section className="mx-auto max-w-[1200px] px-5 py-16 md:py-24">
       <h1 className="text-5xl leading-[1.02] tracking-[-0.04em] md:text-7xl">Install pippo</h1>
       <p className="mt-5 text-lg text-muted">
-        Your download starts by itself. If it does not, <a href={download} className="text-ink underline">download pippo-setup.exe</a>.
+        Your download starts by itself. If it does not, <a href={download} data-event="installer_download" data-from="link" className="text-ink underline">download pippo-setup.exe</a>.
       </p>
 
       <ol className="mt-12 grid gap-px overflow-hidden rounded-2xl border border-ink/10 bg-ink/10 md:grid-cols-3">

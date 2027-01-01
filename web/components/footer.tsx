@@ -17,14 +17,14 @@ export function Footer({ repo }: { repo: string }) {
               <img src="/assets/wordmark-light.svg" alt="" width={58} height={24} />
             </a>
             <p className="mt-3 max-w-[30ch] text-base leading-6 text-muted">Voice typing that stays on your computer. Windows now, macOS and Linux coming.</p>
-            <a href="/download" className="btn-solid mt-6 inline-flex min-h-11 items-center px-5 font-medium">Download</a>
+            <a href="/download" data-event="download_click" data-from="footer" className="btn-solid mt-6 inline-flex min-h-11 items-center px-5 font-medium">Download</a>
           </div>
           {columns.map(([title, links]) => (
             <nav key={title} aria-label={title}>
               <h2 className="mb-2 font-semibold">{title}</h2>
               <ul>
                 {links.map(([label, href]) => (
-                  <li key={label}><a href={href} className={link}>{label}</a></li>
+                  <li key={label}><a href={href} data-event="footer_link_click" data-from={label} className={link}>{label}</a></li>
                 ))}
               </ul>
             </nav>

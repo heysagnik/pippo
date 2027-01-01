@@ -23,8 +23,8 @@ export function Nav({ repo }: { repo: string }) {
         <img src="/assets/pippo.svg" alt="" width={32} height={32} />
         <img src="/assets/wordmark-light.svg" alt="" width={58} height={24} />
       </a>
-      <a href={repo} className={link}>GitHub</a>
-      <a href="/download" className="btn-solid ml-1 inline-flex min-h-11 items-center px-4 text-sm font-medium">Download</a>
+      <a href={repo} data-event="github_click" data-from="nav" className={link}>GitHub</a>
+      <a href="/download" data-event="download_click" data-from="nav" className="btn-solid ml-1 inline-flex min-h-11 items-center px-4 text-sm font-medium">Download</a>
     </nav>
   );
 }
