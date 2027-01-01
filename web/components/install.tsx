@@ -126,29 +126,13 @@ function SmartScreen({ open = false }: { open?: boolean }) {
   );
 }
 
-function Installer() {
+// Captures of the real installer.
+function Installer({ page }: { page: 'ready' | 'finished' }) {
   return (
-    <div className={`${windows} ${frame}`}>
-      <div className="flex items-center justify-between px-3 py-2">
-        <span className="flex items-center gap-2"><img src="/assets/pippo.svg" alt="" className="size-4" />Setup - pippo</span>
-        <span className="text-muted">—&nbsp;&nbsp;✕</span>
-      </div>
-      <div className="px-4 pt-3 pb-6">
-        <p className="text-[15px] leading-5 font-semibold">Select Additional Tasks</p>
-        <p className="mt-1 text-muted">Which additional tasks should be performed?</p>
-        <p className="mt-5">Additional shortcuts:</p>
-        <p className="mt-2">
-          <Click className="rounded-sm">
-            <span className="flex items-center gap-2">
-              <span className="tick grid size-3.5 place-items-center rounded-[3px] bg-[#0067c0] text-white"><svg viewBox="0 0 12 12" className="size-2.5" fill="none" stroke="currentColor" strokeWidth="2"><path d="m2 6.5 2.5 2.5L10 3.5" /></svg></span>
-              Create a desktop shortcut
-            </span>
-          </Click>
-        </p>
-      </div>
-      <div className="flex justify-end gap-2 border-t border-ink/10 bg-[#f3f3f3] px-3 py-2.5">
-        <span className="rounded border border-[#0067c0] bg-white px-5 py-1">Next</span>
-        <span className="rounded border border-ink/20 bg-white px-4 py-1">Cancel</span>
+    <div className={frame}>
+      <div className="relative">
+        <img src={`/assets/setup/${page}.png`} alt="" width={798} height={615} className="h-auto w-full" />
+        <span className="absolute top-[92.8%] left-[71.7%] h-[4.7%] w-[12.3%] rounded-sm outline-2 outline-offset-2 outline-[#f59e0b]"><Pointer /></span>
       </div>
     </div>
   );
@@ -191,8 +175,8 @@ export function Install({ download }: { download: string }) {
           <p>Only do this for a file you got from this page or from pippo’s GitHub releases.</p>
         </Step>
 
-        <Step n={3} title="Run the setup" picture={<Installer />}>
-          <p>Tick <b className="text-ink">Create a desktop shortcut</b> if you want one, choose <b className="text-ink">Next</b>, then <b className="text-ink">Install</b>. It needs no administrator password.</p>
+        <Step n={3} title="Run the setup" picture={<div className="sequence"><Installer page="ready" /><Installer page="finished" /></div>}>
+          <p>Follow the installer: choose <b className="text-ink">Next</b>, then <b className="text-ink">Install</b>, then <b className="text-ink">Finish</b>. It needs no administrator password.</p>
           <p>pippo then asks which languages you speak, downloads their models and checks your microphone. Hold Left Alt and talk.</p>
         </Step>
       </ol>

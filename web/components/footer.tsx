@@ -4,7 +4,7 @@ export function Footer({ repo }: { repo: string }) {
   const columns: [string, [string, string][]][] = [
     ['Product', [['Download for Windows', '/download'], ['Releases', `${repo}/releases`]]],
     ['Source', [['GitHub', repo], ['Report an issue', `${repo}/issues`], ['MIT License', `${repo}/blob/main/LICENSE`], ['Privacy policy', '/privacy']]],
-    ['Credits', [['TinyASR speech models', 'https://huggingface.co/TelegramMessenger/TinyASR'], ['Third-party notices', `${repo}/blob/main/THIRD_PARTY_NOTICES.md`]]],
+    ['Credits', [['TinyASR speech models', 'https://huggingface.co/TelegramMessenger/TinyASR'], ['Smart Tidy model', 'https://huggingface.co/heysagnik/smart-tidy'], ['Third-party notices', `${repo}/blob/main/THIRD_PARTY_NOTICES.md`]]],
   ];
 
   return (
@@ -32,7 +32,7 @@ export function Footer({ repo }: { repo: string }) {
         </div>
 
         <div className="mt-14 flex flex-wrap justify-between gap-2 border-t border-ink/10 py-6 text-sm text-muted">
-          <p>© 2026 Sagnik Sahoo</p>
+          <p>© 2027 Sagnik Sahoo</p>
           <p>App names and logos belong to their owners.</p>
         </div>
 
