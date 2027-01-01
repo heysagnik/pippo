@@ -68,7 +68,7 @@ export default function Privacy() {
     <main className="mx-auto max-w-[68ch] px-5 py-16">
       <a href="/" className="text-muted underline">pippo</a>
       <h1 className="mt-6 text-4xl font-semibold tracking-tight">Privacy policy</h1>
-      <p className="mt-2 text-muted">For pippo, voice typing for Windows, by Sagnik Sahoo. Last updated 31 December 2026.</p>
+      <p className="mt-2 text-muted">For pippo, voice typing for Windows, by Sagnik Sahoo. Last updated 2 January 2027.</p>
 
       {sections.map(({ title, text, items }) => (
         <section key={title} className="mt-10">
