@@ -26,14 +26,22 @@ pub fn ui_solid(shown: f32) -> f32 { ui.clamp01(2.5 * shown) }
 pub struct UiTouch {
     pub lit: f32
     pub held: f32
+    /// The keyboard is on this control.
+    pub ring: bool
 }
 
 /// The touch of the control `key` in the current container.
 pub fn ui_touch(mut v: ui.View<UiMsg>, key: str, t: UiTheme) -> UiTouch {
     let id = v.scope_id().child(key)
     let held = t.place.held == id
-    let lit = held || v.is_hovered(id)
-    UiTouch { lit: v.spring("$key-lit", if lit { 1.0 } else { 0.0 }, motion.SWIFT), held: v.spring("$key-held", if held { 1.0 } else { 0.0 }, UI_PRESS) }
+    let ring = t.place.focused == id
+    let lit = held || ring || v.is_hovered(id)
+    UiTouch { lit: v.spring("$key-lit", if lit { 1.0 } else { 0.0 }, motion.SWIFT), held: v.spring("$key-held", if held { 1.0 } else { 0.0 }, UI_PRESS), ring }
+}
+
+/// `style` with an outline when the keyboard is on the control.
+pub fn ui_ringed(touch: UiTouch, t: UiTheme, style: ui.Style) -> ui.Style {
+    if touch.ring { ui.Style { border_w: 2.0, border: .Some(t.accent), ..style } } else { style }
 }
 
 /// A fill that goes from `rest` to `lit` under the pointer and to `held` when pressed.
@@ -49,27 +57,27 @@ pub fn UiTouch.tint(touch: UiTouch, t: UiTheme) -> ui.Color {
 /// A neutral or, with `ink` set to the danger colour, destructive button.
 pub fn ui_button(mut v: ui.View<UiMsg>, key: str, label: str, t: UiTheme, ink: ui.Color, move msg: UiMsg) {
     let touch = ui_touch(mut v, key, t)
-    let style = v.style(ui.Style {
+    let style = v.style(ui_ringed(touch, t, ui.Style {
         font: ui_strong(), color: .Some(ink), bg: .Some(touch.fill(t.field, t.lit, t.down)),
         radius: UI_R, scale: 1.0 - UI_SINK * touch.held, pad: ui.Insets.xy(UI_M, UI_XS), text_align: .Some(.Center),
-    })
+    }))
     v.button_box(key, label, .Hug, .Fixed { pt: UI_CONTROL }, style, move msg)
 }
 
 /// The one button filled with ink.
 pub fn ui_primary_button(mut v: ui.View<UiMsg>, key: str, label: str, t: UiTheme, move msg: UiMsg) {
     let touch = ui_touch(mut v, key, t)
-    let style = v.style(ui.Style {
+    let style = v.style(ui_ringed(touch, t, ui.Style {
         font: ui_strong(), color: .Some(t.base), radius: UI_R, scale: 1.0 - UI_SINK * touch.held,
         bg: .Some(touch.fill(t.text, t.text.mix_srgb(t.base, 0.12), t.text.mix_srgb(t.base, 0.24))),
         pad: ui.Insets.xy(UI_M, UI_XS), text_align: .Some(.Center),
-    })
+    }))
     v.button_box(key, label, .Hug, .Fixed { pt: UI_CONTROL }, style, move msg)
 }
 
 pub fn ui_icon_button(mut v: ui.View<UiMsg>, key: str, icon: UiIcon, label: str, t: UiTheme, move msg: UiMsg) {
     let touch = ui_touch(mut v, key, t)
-    let style = v.style(ui.Style { radius: UI_R, bg: .Some(touch.tint(t)), scale: 1.0 - UI_SINK * touch.held })
+    let style = v.style(ui_ringed(touch, t, ui.Style { radius: UI_R, bg: .Some(touch.tint(t)), scale: 1.0 - UI_SINK * touch.held }))
     v.row(key, ui.Box { style, w: .Fixed { pt: UI_CONTROL }, h: .Fixed { pt: UI_CONTROL }, align: .Center, justify: .Center }) { mut v =>
         ui_icon(mut v, "icon", icon, t.muted)
     }
@@ -84,7 +92,7 @@ pub fn ui_switch(mut v: ui.View<UiMsg>, key: str, label: str, on: bool, t: UiThe
     // Held, the knob reaches towards the other end.
     let width = 22.0 + 3.0 * ui.clamp01(touch.held)
     let left = 1.5 + (36.0 - 3.0 - width) * turned
-    let track = v.style(ui.Style { bg: .Some(t.track.mix_srgb(t.accent, turned)), corners: .Capsule })
+    let track = v.style(ui_ringed(touch, t, ui.Style { bg: .Some(t.track.mix_srgb(t.accent, turned)), corners: .Capsule }))
     v.row(key, ui.Box { style: track, w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 16.0 }, align: .Center, pad: ui.Insets { left, top: 1.5, right: 0.0, bottom: 1.5 } }) { mut v =>
         let knob = v.style(ui.Style { bg: .Some(ui_hex(0xffffff)), corners: .Capsule, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.2 })
         v.rect("knob", ui.Box { style: knob, w: .Fixed { pt: width }, h: .Fixed { pt: 13.0 } })
@@ -154,7 +162,7 @@ pub fn ui_shortcut(mut v: ui.View<UiMsg>, slot: ShortcutSlot, shortcut: Shortcut
         ui_text(mut v, "keys", "Not set", .Hug, caps.legend(), t.muted)
     } else {
         let labels = if listening { m.recorder_held.clone() } else { shortcut.caps() }
-        ui_keycaps(mut v, "keys", labels, caps, ui.clamp01(std.num.max<f32>(pressed, 0.3 * touch.lit)), t)
+        ui_keycaps(mut v, "keys", labels, caps, ui.clamp01(std.num.max<f32>(pressed, 0.3 * touch.lit)), UiTheme { cap_side: if touch.ring { t.accent } else { t.cap_side }, ..t })
     }
     v.on_click(.RecordShortcut(slot))
     v.describe_label(if listening { "Stop listening for keys" } else { "$name, ${shortcut.label()}. Change" })
@@ -166,7 +174,7 @@ pub const UI_MENU_H: f32 = 7.0 * UI_CONTROL + 2.0 * UI_XS
 /// Plain text that opens something: `value`, and what `mark` adds.
 pub fn ui_value(mut v: ui.View<UiMsg>, key: str, value: str, t: UiTheme, mark: |mut ui.View<UiMsg>| -> ()) {
     let touch = ui_touch(mut v, key, t)
-    let style = v.style(ui.Style { radius: UI_R, bg: .Some(touch.tint(t)), scale: 1.0 - UI_SINK * touch.held })
+    let style = v.style(ui_ringed(touch, t, ui.Style { radius: UI_R, bg: .Some(touch.tint(t)), scale: 1.0 - UI_SINK * touch.held }))
     v.row(key, ui.Box { style, w: .Hug, h: .Fixed { pt: UI_CONTROL }, gap: UI_XS, align: .Center, pad: ui.Insets { left: UI_S, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         let fitted = ui_fit(mut v, value, ui_strong(), t.control() - UI_S - UI_XS - UI_ICON)
         ui_text(mut v, "label", fitted, .Hug, ui_strong(), t.text)
@@ -208,7 +216,7 @@ pub fn ui_choice(mut v: ui.View<UiMsg>, key: str, label: str, on: bool, t: UiThe
 /// A choice with `about` under its label when not empty.
 pub fn ui_choice_about(mut v: ui.View<UiMsg>, key: str, label: str, about: str, on: bool, t: UiTheme, move msg: UiMsg) {
     let touch = ui_touch(mut v, key, t)
-    let style = v.style(ui.Style { radius: UI_R - UI_XS, bg: .Some(touch.tint(t)) })
+    let style = v.style(ui_ringed(touch, t, ui.Style { radius: UI_R - UI_XS, bg: .Some(touch.tint(t)) }))
     v.row(key, ui.Box { style, min_h: UI_CONTROL, gap: UI_S, align: .Center, pad: ui.Insets.xy(UI_S, 5.0) }) { mut v =>
         v.col("copy", ui.Box {}) { mut v =>
             ui_text(mut v, "label", label, .Fill, ui_prose(), t.text)
@@ -245,10 +253,10 @@ pub fn ui_search(mut v: ui.View<UiMsg>, hint: str, query: str, t: UiTheme, send:
 pub fn ui_tile(mut v: ui.View<UiMsg>, label: str, w: ui.Sizing, on: bool, t: UiTheme, move msg: UiMsg, body: |mut ui.View<UiMsg>| -> ()) {
     let touch = ui_touch(mut v, label, t)
     let chosen = ui.clamp01(v.spring("$label-chosen", if on { 1.0 } else { 0.0 }, motion.SWIFT))
-    let style = v.style(ui.Style {
+    let style = v.style(ui_ringed(touch, t, ui.Style {
         radius: UI_R_OPTION, border_w: 1.0 + 0.5 * chosen, border: .Some(t.line.mix_srgb(t.faint, chosen)),
         bg: .Some(touch.tint(t)), scale: 1.0 - UI_SINK / 2.0 * touch.held,
-    })
+    }))
     v.stack(label, ui.Box { style, w }) { mut v =>
         body(mut v)
         if chosen > 0.0 {

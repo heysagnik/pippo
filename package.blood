@@ -1,6 +1,6 @@
 Package {
     name: "pippo"
-    version: "0.1.2"
+    version: "0.1.3"
     entry: "pippo.main"
     windows: Windows { icon: "assets/pippo.ico", product: "pippo", description: "pippo voice typing" }
     deps: [
@@ -11,7 +11,7 @@ Package {
     ffi: Ffi {
         symbols: ["pippo_host_*", "pippo_lid_*", "tinyasr_*"]
         windows: Link {
-            c_sources: ["platform/native/host.c", "platform/native/keys.c", "platform/native/system.c", "platform/native/window.c", "platform/native/clipboard.c", "platform/native/capture.c", "platform/native/audio.c", "platform/native/download.c", "platform/native/language.c", "platform/native/update.c", "platform/native/field.c", "platform/native/server.c", "platform/native/apps.c", "platform/native/font.c", "platform/native/parakeet.c", "platform/native/gpu.c"]
+            c_sources: ["platform/native/host.c", "platform/native/keys.c", "platform/native/system.c", "platform/native/window.c", "platform/native/clipboard.c", "platform/native/capture.c", "platform/native/audio.c", "platform/native/download.c", "platform/native/language.c", "platform/native/update.c", "platform/native/field.c", "platform/native/server.c", "platform/native/apps.c", "platform/native/font.c", "platform/native/parakeet.c", "platform/native/gpu.c", "platform/native/report.c"]
             include_dirs: ["platform/native"]
             c_flags: ["-std=c17", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
             // The last five are what Rust's static tinyasr.lib asks for.

@@ -1,0 +1,16 @@
+namespace pippo
+
+test "a day knows its calendar year" {
+    assert usage_year(0) == UsageYear { number: 1970, first: 0, days: 365 }
+    assert usage_year(20818) == UsageYear { number: 2026, first: 20454, days: 365 }
+    assert usage_year(20819) == UsageYear { number: 2027, first: 20819, days: 365 }
+    assert usage_year(21000).number == 2027
+    assert usage_year(21184).days == 366
+}
+
+test "a day knows its date" {
+    assert usage_date(20819) == UsageDate { month: 0, of_month: 1 }
+    assert usage_date(20877) == UsageDate { month: 1, of_month: 28 }
+    assert usage_date(20878) == UsageDate { month: 2, of_month: 1 }
+    assert usage_date(21243) == UsageDate { month: 1, of_month: 29 }
+}

@@ -1,0 +1,126 @@
+namespace pippo
+
+// The activity log, and the report a user can send. Neither holds dictated text.
+
+priv const REPORT_LOG_LINES: u64 = 60
+/// The longest address GitHub and browsers take without trouble.
+priv const REPORT_LINK_MOST: u64 = 6000
+priv const REPORT_HEX: str = "0123456789ABCDEF"
+
+priv fn report_encoded(text: str) -> str {
+    let out = ""
+    for at in 0..text.len() {
+        let byte = text.byte(at)
+        let plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') || byte == '-' || byte == '.' || byte == '_'
+        if plain {
+            out.push(text[at..at + 1])
+        } else {
+            let high = (byte / 16).to_u64()
+            let low = (byte % 16).to_u64()
+            out.push("%")
+            out.push(REPORT_HEX[high..high + 1])
+            out.push(REPORT_HEX[low..low + 1])
+        }
+    }
+    out
+}
+
+/// `page` with the report already written in. The device lines stay; the oldest
+/// of the log is left out when the address would be too long.
+pub fn report_link(page: str, report: str) -> str {
+    let lines: Vec<str> = []
+    for line in report.lines() {
+        lines.push(line.clone())
+    }
+    let head = std.num.min<u64>(lines.len(), 4)
+    let from = head
+    loop {
+        let kept: Vec<str> = []
+        for at in 0..lines.len() {
+            if at < head || at >= from {
+                kept.push(lines[at].clone())
+            }
+        }
+        let link = "$page&body=${report_encoded("What happened:\n\n\n```\n${std.text.join(kept, "\n")}\n```\n")}"
+        if link.len() <= REPORT_LINK_MOST || from >= lines.len() {
+            return link
+        }
+        from += 1
+    }
+}
+
+/// One dictation in the log: how it went, never what was said.
+pub fn report_dictation(at_ms: u64, seconds: u64, took_ms: u64, ok: bool, language: str, text: str, tidied: bool) -> str {
+    let words: u64 = 0
+    for word in text.split(" ") {
+        if !word.is_empty() {
+            words += 1
+        }
+    }
+    let outcome = if !ok {
+        "failed"
+    } else if words == 0 {
+        "no speech found"
+    } else {
+        "$words words"
+    }
+    let tidy = if tidied { ", Smart tidy" } else { "" }
+    "$at_ms ${seconds}s audio, ${took_ms} ms, $language: $outcome$tidy"
+}
+
+/// Errors the app noted.
+pub fn report_log_path(folder: str) -> str { "$folder/pippo.log" }
+
+/// Crashes, written by the process as it fails.
+pub fn report_crash_path(folder: str) -> str { "$folder/crash.log" }
+
+priv fn report_file(path: str) -> str needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+}
+
+/// Errors and then crashes, empty when there are none.
+pub fn report_read(folder: str) -> str needs { std.sys.Fs } {
+    let all = report_file(report_log_path(folder))
+    all.push(report_file(report_crash_path(folder)))
+    all
+}
+
+/// Notes a problem in the log; a log that cannot be written is left alone.
+pub fn report_note(folder: str, line: str) needs { std.sys.Fs } {
+    let kept = report_tail(report_file(report_log_path(folder)))
+    if !kept.is_empty() {
+        kept.push("\n")
+    }
+    kept.push(line)
+    kept.push("\n")
+    let written = try store_write(report_log_path(folder), kept)
+}
+/// The log's newest lines.
+priv fn report_tail(log: str) -> str {
+    let lines: Vec<str> = []
+    for line in log.lines() {
+        lines.push(line.clone())
+    }
+    let from = lines.len().saturating_sub(REPORT_LOG_LINES)
+    let kept: Vec<str> = []
+    for at in from..lines.len() {
+        kept.push(lines[at].clone())
+    }
+    std.text.join(kept, "\n")
+}
+
+pub fn report_text(machine: str, settings: Settings, log: str) -> str {
+    let device = match settings.device {
+        .Auto => "automatic",
+        .Cpu => "processor",
+        .Gpu => "graphics card",
+    }
+    let tidy = if settings.polish { "smart" } else if settings.output.cleanup { "quick" } else { "off" }
+    let recent = if log.trim().is_empty() { "Nothing has been logged." } else { report_tail(log) }
+    "pippo $APP_VERSION\n$machine\nSpeech: ${settings.speech.model} (${settings.speech.language}), runs on: $device, tidy: $tidy\n\n$recent\n"
+}

@@ -6,6 +6,9 @@ namespace pippo
 pub struct AsrJob {
     pub job: u64
     pub audio: Vec<f32>
+    /// The program and window the words are going to.
+    pub app: str = ""
+    pub title: str = ""
 }
 
 /// The recognizer's answer. `ok` is false when it failed; empty text with
@@ -75,6 +78,8 @@ pub enum DeskCall {
     Corrected { corrections: Vec<Correction> }
     /// Text that was pasted, or left on the clipboard for the user.
     Delivered { heard: Heard, hwnd: u64 }
+    /// The shortcut for the other language was pressed.
+    NextLanguage
 }
 
 /// What the recording overlay shows.

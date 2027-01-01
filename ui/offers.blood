@@ -184,13 +184,11 @@ priv fn ui_polish_offer(m: UiModel, at: u64) -> UiPick {
     let chosen = m.settings.polish && library_find(polish_models(), m.settings.polish_model).id == model.id
     let state = ui_local_state(m, model, polish_runtime(), chosen)
     UiPick {
-        key: "polish-${model.id}", name: ui_polish_name(model.id), detail: "Fixes slips too, uses ${facts_memory_polish(model.id)}", state, bytes: ui_local_bytes(m, model, polish_runtime()), wait_ms: .Some(facts_wait_polish(model.id)), wrong: .Some(facts_polish_wrong(model.id)), use_it: .UsePolish(at), fetch: .Some(.FetchPolish(at)), delete: if state == .Here { .Some(.DeletePolish(at)) } else { .None },
+        key: "polish-${model.id}", name: UI_POLISH_NAME.clone(), detail: "Fixes slips too, uses ${facts_memory_polish()}", state, bytes: ui_local_bytes(m, model, polish_runtime()), wait_ms: .Some(facts_wait_polish()), wrong: .None, use_it: .UsePolish(at), fetch: .Some(.FetchPolish(at)), delete: if state == .Here { .Some(.DeletePolish(at)) } else { .None },
     }
 }
 
-pub fn ui_polish_name(id: str) -> str {
-    if id == "small" { "Smart tidy" } else { "Smart tidy, larger" }
-}
+pub const UI_POLISH_NAME: str = "Smart tidy"
 
 pub fn ui_tidy_offers(m: UiModel) -> Vec<UiPick> {
     let offers: Vec<UiPick> = [
@@ -232,6 +230,6 @@ pub fn ui_tidy_value(m: UiModel) -> str {
     match m.cleanup() {
         .Off => "Off",
         .Quick => "Quick tidy",
-        .Smart => ui_polish_name(library_find(polish_models(), m.settings.polish_model).id),
+        .Smart => UI_POLISH_NAME.clone(),
     }
 }

@@ -14,6 +14,14 @@ priv fn main_fail(message: str) -> u8 needs { NativeHost } {
     1
 }
 
+/// Logs crashes from here on. The recognizer's process keeps its own output.
+priv fn main_watch(folder: str) needs { NativeHost, std.sys.Fs } {
+    let made = try std.sys.Fs.make_dir_all(folder)
+    provide { std.mem.Arena } {
+        NativeHost.crash_watch(std.ffi.CStr.from_str(report_crash_path(folder)) ?? c"", 1)
+    }
+}
+
 /// The text of the newest dictation kept.
 priv fn main_last(folder: str, settings: Settings) -> str needs { std.sys.Fs } {
     let entries = History.load("$folder/history.json", 0, settings.history).entries
@@ -115,13 +123,17 @@ priv fn main_run(folder: str, settings: Settings) -> u8 needs { NativeHost, Tiny
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs } {
     provide { NativeHost, Tinyasr, Tinylid, ui.WindowHost, std.tasks.PoolTasks } {
+        let local = std.sys.Env.var("LOCALAPPDATA")
+        if local is .Some(data) {
+            main_watch("$data\\pippo")
+        }
         if NativeHost.worker_serve() != 0 {
             return 0
         }
-        let .Some(local) = std.sys.Env.var("LOCALAPPDATA") else {
+        let .Some(data) = local else {
             return main_fail("LOCALAPPDATA is not set.")
         }
-        let folder = "$local\\pippo"
+        let folder = "$data\\pippo"
         if Tinyasr.version() != ASR_VERSION {
             return main_fail("tinyasr.lib does not match these bindings. Download pippo again.")
         }

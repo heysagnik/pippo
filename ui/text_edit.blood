@@ -4,6 +4,7 @@ namespace pippo
 pub enum UiBoxId {
     Try
     Snippet(u64)
+    Meant
 }
 
 @derive(Copy, Eq, Show)

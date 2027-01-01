@@ -158,11 +158,11 @@ priv struct PolishRequest {
     cache_prompt: bool
 }
 
-priv fn engines_polish(folder: str, engines: Engines, draft: str) -> str needs { NativeHost, std.sys.Clock } {
+priv fn engines_polish(folder: str, engines: Engines, prompt: str) -> str needs { NativeHost, std.sys.Clock } {
     if !engine_polish_start(folder, engines) || !engine_ready(ENGINE_POLISH, ENGINE_POLISH_START_MS) {
         return ""
     }
-    let request = PolishRequest { prompt: polish_prompt(draft), n_predict: 900, temperature: 0, top_k: 1, stop: ["<|im_end|>"], cache_prompt: true }
+    let request = PolishRequest { prompt: prompt.clone(), n_predict: 900, temperature: 0, top_k: 1, stop: ["<|im_end|>"], cache_prompt: true }
     let body = std.bytes.of_str(std.json.encode(request))
     engine_field(engine_request(ENGINE_POLISH, "/completion", "application/json", body.view_of(), ENGINE_POLISH_MS), "content").trim().clone()
 }

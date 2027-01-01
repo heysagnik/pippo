@@ -49,6 +49,8 @@ pub struct UiTheme {
 /// What a control needs to know of the window around it.
 @derive(Copy)
 pub struct UiPlace {
+    /// The control the keyboard is on.
+    pub focused: ui.Id
     /// The control the pointer holds down.
     pub held: ui.Id
     /// Menus open above their selects, and are at most this tall.

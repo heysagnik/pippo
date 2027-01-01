@@ -4,6 +4,7 @@ namespace pippo
 // folder. No drawing here.
 
 pub const UI_SOURCE: str = "https://github.com/heysagnik/pippo"
+pub const UI_REPORT_PAGE: str = "https://github.com/heysagnik/pippo/issues/new?title=Problem%20report"
 
 /// The select that is open.
 @derive(Copy, Eq, Show)
@@ -17,6 +18,7 @@ pub enum UiMenu {
     Letters
     Appearance
     SpokenLanguage
+    OtherLanguage
     Device
     CommandAction(u64)
 }
@@ -40,6 +42,8 @@ pub enum UiMsg {
     Quit
     Show(Overlay)
     Delivered { heard: Heard, app: str }
+    /// Switch between English and the other language.
+    NextLanguage
     /// Make the shortcuts work, or not.
     Listen(bool)
     /// Whether they work now.
@@ -65,6 +69,9 @@ pub enum UiMsg {
     /// The English letters switch of the language with this code.
     ToggleLetters(str)
     ToggleLearn
+    ToggleTone
+    ToggleStages
+    ToggleExperiments
     SearchWords(str)
     /// Makes a learned word the user's own.
     KeepWord(u64)
@@ -93,6 +100,8 @@ pub enum UiMsg {
     AllModels(bool)
     Tidy(bool)
     SpokenLanguage(str)
+    /// The language the shortcut switches to from English.
+    OtherLanguage(str)
     UseCleanup(UiCleanup)
     UseEngine(u64)
     FetchEngine(u64)
@@ -111,7 +120,6 @@ pub enum UiMsg {
     SetupLogin
     /// What the user changed in a pasted text.
     Corrected(Vec<Correction>)
-    Unlearn
     /// Recorded just now: how many samples, and the sum of their squares.
     Level { power: f32, samples: u64 }
     WordWritten { at: u64, text: str }
@@ -139,14 +147,24 @@ pub enum UiMsg {
     Keep(Retention)
     ToggleRecordings
     /// Transcribe the entry's recording once more.
+    /// Play the entry's recording, or pause and resume it.
+    Play(u64)
+    /// Open an entry's details, or close them.
+    Detail(u64)
+    /// The recording reached its end.
+    Played
     Rehear(u64)
     Reheard { id: u64, text: str, language: str }
     Copy(u64)
     Delete(u64)
+    /// Opens an entry to be put right, or closes it with 0.
+    Mark(u64)
+    SaveMeant
     Clear
     CancelClear
     OpenSource
     OpenFolder
+    Report
     CheckUpdate
     DownloadUpdate
     CancelUpdate
@@ -162,9 +180,15 @@ pub enum UiEffect {
     /// The recognizer thread needs the new vocabulary or output steps.
     Configure
     Copy(str)
+    /// Copy the report, then open the page it is pasted into.
+    Report(str)
     /// Open this address or folder in Windows.
     Open(str)
     Rehear(AsrAgain)
+    /// Play this WAV file.
+    Play(str)
+    PauseClip(bool)
+    StopClip
     Fetch(SpeechFile)
     CancelFetch
     Update(UpdateOrder)
@@ -240,13 +264,19 @@ pub struct UiModel {
     pub on_disk: Vec<str>
     pub gpu: u32
     pub learned: Learned
-    pub notice: str
-    pub latest: Vec<Correction>
     /// The vocabulary file could not be read, so it is never written.
     pub words_locked: bool
     pub open: bool
     pub page: UiPage
     pub overlay: Overlay
+    /// What the indicator names after a switch, and for how much longer.
+    pub flash: str
+    /// The entry being played, or 0.
+    pub playing: u64
+    pub paused: bool
+    /// The entry whose details are open, or 0.
+    pub detailed: u64
+    pub flash_s: f32
     pub words_query: str
     /// Forget everything learned was pressed once.
     pub forgetting: bool
@@ -287,10 +317,18 @@ pub struct UiModel {
     pub query: str
     /// The entry being transcribed again; 0 when none is.
     pub rehearing: u64
+    /// The entry being put right, and what the user meant by it.
+    pub marking: u64
+    pub experiments_open: bool
+    /// Windows, processor and memory, for a problem report.
+    pub machine: str
+    pub meant: str
     /// Clear was pressed once.
     pub clearing: bool
     /// The control the pointer holds down.
     pub held: ui.Id
+    /// The control the keyboard is on.
+    pub focused: ui.Id
     /// Where a menu opened now has room: above its select or not, and how much.
     pub menu_up: bool
     pub menu_h: f32
@@ -346,11 +384,11 @@ pub fn UiModel.load(folder: str, now_ms: u64) -> UiModel needs { std.sys.Fs } {
         menu: .None, recording: .None, recorder_held: [], recorder_refusal: "", sounds_open: false,
         listening: settings.listen_at_start, login: false, mics: [], mic_level: 0.0,
         models, models_open: false, models_all: false, tidy_open: false, models_query: "", speech_next: .None, download: .None, fetched_bytes: 0,
-        folder: folder.clone(), settings, history, words, snippets: Snippets.load("$folder/snippets.json"), try_text: "", edit: ui_editing_new(.Try), pasting: .None, command_query: "", command_open: "", pause_draft: "", pause_pick: 0, apps: [], apps_ready: false, on_disk: [], gpu: 0, learned: Learned.load("$folder/learned.json"), notice: "", latest: [], words_locked: locked,
+        folder: folder.clone(), settings, history, words, snippets: Snippets.load("$folder/snippets.json"), try_text: "", edit: ui_editing_new(.Try), pasting: .None, command_query: "", command_open: "", pause_draft: "", pause_pick: 0, apps: [], apps_ready: false, on_disk: [], gpu: 0, learned: Learned.load("$folder/learned.json"), words_locked: locked,
         open: true, page: .Home, overlay: .Hidden, words_query: "", forgetting: false, setup,
         release: .None, offered: .None, release_bytes: 0, check_at_ns: 0, checking_quietly: false,
-        query: "", rehearing: 0,
-        clearing: false, held: ui.NO_KEY, menu_up: false, menu_h: UI_MENU_H, tallest: UI_WINDOW_H, still: false, wave: UiWave.new(), hud: .Listening, hud_shown: 0.0, hud_window: false, hud_scale: 1.0, marks: [], dark: false, system_dark: false, usage: Usage {}, utc_offset_minutes: 0, today: usage_day(now_ms, 0),
+        query: "", flash: "", flash_s: 0.0, playing: 0, paused: false, detailed: 0, rehearing: 0, marking: 0, experiments_open: false, meant: "", machine: "",
+        clearing: false, held: ui.NO_KEY, focused: ui.NO_KEY, menu_up: false, menu_h: UI_MENU_H, tallest: UI_WINDOW_H, still: false, wave: UiWave.new(), hud: .Listening, hud_shown: 0.0, hud_window: false, hud_scale: 1.0, marks: [], dark: false, system_dark: false, usage: Usage {}, utc_offset_minutes: 0, today: usage_day(now_ms, 0),
         error: if locked { "vocabulary.txt cannot be read, so it is left untouched." } else { "" },
     }
     m.prune(now_ms)
@@ -385,14 +423,15 @@ pub fn UiModel.config(m: UiModel) -> AsrConfig {
     AsrConfig {
         vocabulary: m.vocabulary_text(), processing: m.settings.output, snippets: ui_snippets(m.snippets), aliases: m.settings.custom_commands.clone(),
         choices: if m.settings.auto { speech_choices(m.models, speech) } else { [] },
-        engines: m.engines(),
+        engines: m.engines(), tone_by_app: m.settings.tone_by_app,
         speech, keep_clips: m.settings.recordings && m.settings.history != .Off,
     }
 }
 
 /// Moves the indicator on by `seconds` towards being shown or gone.
 pub fn UiModel.advance_hud(mut m: UiModel, seconds: f32) {
-    let showing = m.overlay != .Hidden && m.settings.place != .Off
+    m.flash_s = std.num.max<f32>(m.flash_s - seconds, 0.0)
+    let showing = (m.overlay != .Hidden || m.flash_s > 0.0) && m.settings.place != .Off
     if showing {
         m.hud = m.overlay
     }

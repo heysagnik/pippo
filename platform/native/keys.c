@@ -12,7 +12,7 @@
 
 static HHOOK key_hook, mouse_hook;
 static volatile LONG mouse_count, other_count, mask_vk, capturing, taking_escape;
-enum { SLOT_COUNT = 3, INPUT_BATCH = 64 };
+enum { SLOT_COUNT = 4, INPUT_BATCH = 64 };
 static volatile LONG bound_vk[SLOT_COUNT], bound_modifiers[SLOT_COUNT];
 static volatile LONG taken[256]; // keys down that the focused app was not told about
 static int fake_ctrl; // the Left Ctrl that is down came with AltGr

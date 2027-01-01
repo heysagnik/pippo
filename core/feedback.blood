@@ -1,0 +1,20 @@
+namespace pippo
+
+// Dictations the user put right, kept on this PC to improve the cleanup model.
+
+@derive(std.Json)
+pub struct Feedback {
+    pub at_ms: u64
+    pub said: str
+    pub typed: str
+    pub meant: str
+    pub language: str
+    pub app: str
+}
+
+pub fn feedback_add(path: str, item: Feedback) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let kept = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+    kept.push(std.json.encode(item))
+    kept.push("\n")
+    store_write(path, kept)?
+}

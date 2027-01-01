@@ -24,12 +24,20 @@ uint32_t pippo_host_dress_window(uint32_t rgb, uint32_t dark); // 1 once the win
 uint32_t pippo_host_dpi(void); // of pippo's window; 0 while there is none
 // The program's icon, `side` pixels square, as straight-alpha RGBA; 1 on success.
 uint32_t pippo_host_icon(uint32_t side, uint8_t *rgba, size_t cap);
+// Writes crashes, and with `keep_stderr` failure messages, to the log at this path.
+void     pippo_host_crash_watch(const char *utf8_path, uint32_t keep_stderr);
+size_t   pippo_host_machine(uint8_t *out, size_t cap); // Windows, processor and memory
 uint32_t pippo_host_dark_mode(void);      // 1 if Windows is set to dark apps
 int32_t  pippo_host_utc_offset_minutes(void);
 uint32_t pippo_host_take_theme(void);     // 1 once after Windows' colours changed
 uint32_t pippo_host_still(void);          // 1 if Windows is set to show no animations
 uint32_t pippo_host_work_height(void);    // points a window's content may be tall on the main screen
 void     pippo_host_alert(const uint8_t *utf8, size_t len); // error message box
+void     pippo_host_clip_play(const uint8_t *utf8, size_t len); // plays a WAV file, without waiting
+void     pippo_host_clip_pause(uint32_t paused);
+void     pippo_host_clip_stop(void);
+void     pippo_host_wheel(int32_t delta); // turns the wheel over this thread's window
+uint32_t pippo_host_clip_state(void); // 0 none or finished, 1 playing, 2 paused
 uint32_t pippo_host_open(const uint8_t *utf8, size_t len); // opens an address or folder; 1 if Windows did
 // Folder of the running exe as UTF-8, no trailing slash; returns bytes written.
 size_t   pippo_host_exe_dir(uint8_t *out, size_t cap);
@@ -45,7 +53,7 @@ uint32_t pippo_host_other_presses(void);    // the same, without the left button
 // so an app menu or Start does not open. vk 0 disarms. A fresh press disarms.
 void     pippo_host_arm_mask(uint32_t vk);
 uint32_t pippo_host_key_down(uint32_t vk);
-// Shortcut slot 0, 1 or 2: the key to keep from the focused app while exactly these
+// Shortcut slot 0 to 3: the key to keep from the focused app while exactly these
 // modifiers are down: 1 Ctrl, 2 Alt, 4 Shift, 8 Win. With vk 0 the modifiers are
 // the shortcut: they reach the app, but open no menu and switch no layout.
 void     pippo_host_bind(uint32_t slot, uint32_t vk, uint32_t modifiers);
@@ -57,6 +65,7 @@ int32_t  pippo_host_send_backspaces(uint32_t count);
 
 // Foreground window. Text is UTF-8, truncated to cap; returns bytes written.
 uint64_t pippo_host_foreground(void);
+size_t   pippo_host_window_title(uint64_t hwnd, uint8_t *out, size_t cap);
 size_t   pippo_host_window_class(uint64_t hwnd, uint8_t *out, size_t cap);
 size_t   pippo_host_process_name(uint64_t hwnd, uint8_t *out, size_t cap);
 uint32_t pippo_host_window_elevated(uint64_t hwnd); // 1: higher than us, paste will be blocked
@@ -106,8 +115,6 @@ uint32_t pippo_host_login_get(void); // whether pippo opens at login
 uint32_t pippo_host_login_set(uint32_t on); // 1 if saved
 uint32_t pippo_host_at_login(void);  // 1 if Windows opened pippo at login
 void     pippo_host_show_listening(uint32_t on); // the tray's menu and tooltip
-void     pippo_host_notice(const uint8_t *utf8, size_t len);
-uint32_t pippo_host_take_unlearn(void);
 uint32_t pippo_host_take_listen(void); // 1 once after the tray's Pause or Start listening
 
 // The microphones, one a line: id, tab, 1 if Bluetooth, tab, name. UTF-8;

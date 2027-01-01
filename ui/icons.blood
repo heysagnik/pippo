@@ -19,7 +19,9 @@ pub enum UiIcon {
     ChevronRight
     Check
     Copy
+    Pencil
     RotateClockwise
+    PlayerPause
     Message2
     Puzzle
     Brain
@@ -340,7 +342,9 @@ pub fn ui_icon_in(mut v: ui.View<UiMsg>, key: str, icon: UiIcon, size: f32, ink:
             .ChevronRight => ui_icon_chevron_right(mut c, pen),
             .Check => ui_icon_check(mut c, pen),
             .Copy => ui_icon_copy(mut c, pen),
+            .Pencil => ui_icon_pencil(mut c, pen),
             .RotateClockwise => ui_icon_rotate_clockwise(mut c, pen),
+            .PlayerPause => ui_icon_player_pause(mut c, pen),
             .Message2 => ui_icon_message_2(mut c, pen),
             .Puzzle => ui_icon_puzzle(mut c, pen),
             .Brain => ui_icon_brain(mut c, pen),
@@ -357,5 +361,29 @@ pub fn ui_chevron(mut v: ui.View<UiMsg>, key: str, turn: f32, ink: ui.Color) {
         let ends = 9.0 + 6.0 * turn
         ui_line(mut c, pen, 6.0, ends, 12.0, 24.0 - ends)
         ui_line(mut c, pen, 12.0, 24.0 - ends, 18.0, ends)
+    }
+}
+
+priv fn ui_icon_pencil(mut c: ui.canvas.Ctx, p: UiPen) {
+    ui_line(mut c, p, 4.0, 20.0, 8.0, 20.0)
+    ui_line(mut c, p, 8.0, 20.0, 18.5, 9.5)
+    ui_curve(mut c, p, 18.5, 9.5, 19.605, 8.395, 19.605, 6.605, 18.5, 5.5)
+    ui_curve(mut c, p, 18.5, 5.5, 17.395, 4.395, 15.605, 4.395, 14.5, 5.5)
+    ui_line(mut c, p, 14.5, 5.5, 4.0, 16.0)
+    ui_line(mut c, p, 4.0, 16.0, 4.0, 20.0)
+    ui_line(mut c, p, 13.5, 6.5, 17.5, 10.5)
+}
+
+/// Two bars with corners of radius 1.
+priv fn ui_icon_player_pause(mut c: ui.canvas.Ctx, p: UiPen) {
+    for x in [6.0f32, 14.0] {
+        ui_curve(mut c, p, x, 6.0, x, 5.448, x + 0.448, 5.0, x + 1.0, 5.0)
+        ui_line(mut c, p, x + 1.0, 5.0, x + 3.0, 5.0)
+        ui_curve(mut c, p, x + 3.0, 5.0, x + 3.552, 5.0, x + 4.0, 5.448, x + 4.0, 6.0)
+        ui_line(mut c, p, x + 4.0, 6.0, x + 4.0, 18.0)
+        ui_curve(mut c, p, x + 4.0, 18.0, x + 4.0, 18.552, x + 3.552, 19.0, x + 3.0, 19.0)
+        ui_line(mut c, p, x + 3.0, 19.0, x + 1.0, 19.0)
+        ui_curve(mut c, p, x + 1.0, 19.0, x + 0.448, 19.0, x, 18.552, x, 18.0)
+        ui_line(mut c, p, x, 18.0, x, 6.0)
     }
 }

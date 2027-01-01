@@ -29,6 +29,12 @@ size_t pippo_host_window_class(uint64_t hwnd, uint8_t *out, size_t cap) {
     return n > 0 ? to_utf8(name, n, out, cap) : 0;
 }
 
+size_t pippo_host_window_title(uint64_t hwnd, uint8_t *out, size_t cap) {
+    wchar_t title[320];
+    int n = GetWindowTextW(to_hwnd(hwnd), title, 320);
+    return n > 0 ? to_utf8(title, n, out, cap) : 0;
+}
+
 static HANDLE window_process(uint64_t hwnd) {
     DWORD pid = 0;
     GetWindowThreadProcessId(to_hwnd(hwnd), &pid);
@@ -100,3 +106,14 @@ uint32_t pippo_host_window_elevated(uint64_t hwnd) {
 }
 
 uint32_t pippo_host_focus_window(uint64_t hwnd) { return SetForegroundWindow(to_hwnd(hwnd)) != 0; }
+
+static BOOL CALLBACK turn_wheel(HWND window, LPARAM delta) {
+    RECT area;
+    if (!IsWindowVisible(window) || !GetClientRect(window, &area) || area.right < 400) return TRUE;
+    POINT at = {area.right * 7 / 10, area.bottom / 2};
+    ClientToScreen(window, &at);
+    PostMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)delta), MAKELPARAM(at.x, at.y));
+    return FALSE;
+}
+
+void pippo_host_wheel(int32_t delta) { EnumThreadWindows(GetCurrentThreadId(), turn_wheel, delta); }

@@ -20,6 +20,12 @@ priv fn host_process(hwnd: u64) -> str needs { NativeHost } {
     host_text(process.view_of(), len).clone()
 }
 
+priv fn host_title(hwnd: u64) -> str needs { NativeHost } {
+    let title = Vec.filled<u8>(1024, 0)
+    let len = NativeHost.window_title(hwnd, mut title.items.slice_mut(0, 1024)).to_u64()
+    host_text(title.view_of(), len).clone()
+}
+
 /// Room for the longest answer about a control.
 priv const HOST_FIELD_BYTES: u64 = 36000
 
@@ -66,7 +72,7 @@ priv fn host_levels(samples: [f32], events: std.sync.Channel<UiMsg>) {
 }
 
 priv fn host_slot(slot: ShortcutSlot) -> u32 {
-    match slot { .Dictation => 0, .PasteLast => 1, .UndoLast => 2 }
+    match slot { .Dictation => 0, .PasteLast => 1, .UndoLast => 2, .Language => 3 }
 }
 
 priv fn host_desk(call: DeskCall, jobs: std.sync.Channel<AsrJob>, done: std.sync.Channel<AsrDone>, events: std.sync.Channel<UiMsg>) -> DeskReply needs { NativeHost } {
@@ -151,7 +157,10 @@ priv fn host_desk(call: DeskCall, jobs: std.sync.Channel<AsrJob>, done: std.sync
             host_levels(samples.view_of()[0..n], events)
             .Audio { samples: samples.slice(0, n), end_ms }
         },
-        .Submit { job } => .Flag(jobs.try_send(AsrJob { job: job.job, audio: job.audio.clone() }).is_ok()),
+        .Submit { job } => {
+            let front = NativeHost.foreground()
+            .Flag(jobs.try_send(AsrJob { job: job.job, audio: job.audio.clone(), app: host_process(front), title: host_title(front) }).is_ok())
+        },
         .Poll => .Done(done.try_recv().ok()),
         .FieldLook { hwnd } => {
             NativeHost.field_look(hwnd)
@@ -171,6 +180,10 @@ priv fn host_desk(call: DeskCall, jobs: std.sync.Channel<AsrJob>, done: std.sync
         },
         .FieldTake => .Field(host_field()),
         .KeyChar { vk, scan, shift } => .Num(NativeHost.key_char(vk, scan, if shift { 1 } else { 0 }).to_u64()),
+        .NextLanguage => {
+            let _ = events.try_send(.NextLanguage)
+            .Unit
+        },
         .Corrected { corrections } => {
             let _ = events.try_send(.Corrected(corrections.clone()))
             .Unit

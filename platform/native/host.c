@@ -12,15 +12,10 @@
 #define ID_QUIT 1
 #define ID_OPEN 2
 #define ID_LISTEN 3
-#define WM_NOTICE (WM_APP + 4)
-#define NOTICE_CAP 256
 
 static HANDLE ui_thread, ready, instance;
 static HWND window;
 static UINT taskbar_created;
-static SRWLOCK notice_lock = SRWLOCK_INIT;
-static wchar_t notice_text[NOTICE_CAP];
-static volatile LONG unlearn_flag;
 static volatile LONG quit_flag, open_flag, listen_flag, theme_flag, listening = 1;
 
 HWND pippo_window(void) { return window; }
@@ -41,16 +36,6 @@ void pippo_host_show_listening(uint32_t on) {
     if (window) PostMessageW(window, WM_LISTENING, on != 0, 0);
 }
 
-uint32_t pippo_host_take_unlearn(void) { return (uint32_t)InterlockedExchange(&unlearn_flag, 0); }
-
-void pippo_host_notice(const uint8_t *utf8, size_t len) {
-    if (!window) return;
-    AcquireSRWLockExclusive(&notice_lock);
-    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)utf8, (int)len, notice_text, NOTICE_CAP - 1);
-    notice_text[n > 0 ? n : 0] = 0;
-    ReleaseSRWLockExclusive(&notice_lock);
-    PostMessageW(window, WM_NOTICE, 0, 0);
-}
 
 void pippo_host_rehook(void) {
     if (window) PostMessageW(window, WM_REHOOK, 0, 0);
@@ -71,33 +56,14 @@ static void tray(DWORD action) {
     if (n.hIcon) DestroyIcon(n.hIcon); // the tray keeps a copy
 }
 
-static void balloon(void) {
-    NOTIFYICONDATAW n = {0};
-    n.cbSize = sizeof(n);
-    n.hWnd = window;
-    n.uID = 1;
-    n.uFlags = NIF_INFO;
-    n.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
-    AcquireSRWLockExclusive(&notice_lock);
-    lstrcpynW(n.szInfoTitle, notice_text, 64);
-    ReleaseSRWLockExclusive(&notice_lock);
-    lstrcpynW(n.szInfo, L"Click to undo.", 256);
-    Shell_NotifyIconW(NIM_MODIFY, &n);
-}
-
 static LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (taskbar_created && msg == taskbar_created) {
         tray(NIM_ADD);
         return 0;
     }
     switch (msg) {
-    case WM_NOTICE:
-        balloon();
-        return 0;
     case WM_TRAY:
-        if (LOWORD(lp) == NIN_BALLOONUSERCLICK) {
-            InterlockedExchange(&unlearn_flag, 1);
-        } else if (LOWORD(lp) == WM_LBUTTONUP) {
+        if (LOWORD(lp) == WM_LBUTTONUP) {
             InterlockedExchange(&open_flag, 1);
         } else if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU) {
             POINT p;

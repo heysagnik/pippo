@@ -130,6 +130,28 @@ pub fn Processing.suited(p: Processing, language: str) -> Processing {
     Processing { cleanup: p.cleanup && language == "en", hindi_letters: letters, bengali_letters: base == "bn" && p.bengali_letters, letters: p.letters & letters_bit(language), ..p }
 }
 
+/// The chosen capitals and ending, for text a model has rewritten since `apply`.
+pub fn Processing.styled(p: Processing, text: str) -> str {
+    let chars = proc_chars(text)
+    proc_style(p, mut chars)
+    let out = ""
+    for c in chars {
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+priv fn proc_style(p: Processing, mut chars: Vec<std.text.Char>) {
+    if p.lowercase {
+        for c in mut chars {
+            c = std.text.lower_char(c)
+        }
+    }
+    if p.no_final_period {
+        proc_drop_final_period(mut chars)
+    }
+}
+
 pub fn Processing.apply(p: Processing, vocabulary: Vocabulary, text: str) -> str {
     let chars = proc_chars(text)
     if p.cleanup {
@@ -154,14 +176,7 @@ pub fn Processing.apply(p: Processing, vocabulary: Vocabulary, text: str) -> str
         chars = proc_chars(joined)
     }
     chars = proc_replace(chars, vocabulary)
-    if p.lowercase {
-        for c in mut chars {
-            c = std.text.lower_char(c)
-        }
-    }
-    if p.no_final_period {
-        proc_drop_final_period(mut chars)
-    }
+    proc_style(p, mut chars)
     let out = ""
     for c in chars {
         std.text.push_char(mut out, c)

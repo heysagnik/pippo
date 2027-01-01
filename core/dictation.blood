@@ -6,7 +6,7 @@ pub const DICTATION_MIN_HOLD_MS: u64 = 300
 pub const DICTATION_TAIL_MS: u64 = 200
 pub const DICTATION_MAX_MS: u64 = 1_800_000
 pub const DICTATION_MIN_CLIP_MS: u64 = 1500
-pub const DICTATION_GATE_DBFS: f64 = -50.0
+pub const DICTATION_GATE_DBFS: f64 = -70.0
 
 /// Mic events name the `OpenMic` they belong to, so a closed stream's leftovers are ignored.
 pub enum DictationInput {
@@ -94,7 +94,7 @@ priv fn dictation_hotkey(mut d: Dictation, action: HotkeyAction, at: u64, mut ou
     // A late tick must not let this key event overtake a deadline already passed.
     dictation_clock(mut d, at, mut out)
     match action {
-        .None | .PasteLast | .UndoLast => {},
+        .None | .PasteLast | .UndoLast | .SwitchLanguage => {},
         .Start => {
             if d.phase == .Idle {
                 dictation_press(mut d, at, mut out)
@@ -215,7 +215,7 @@ priv fn dictation_done(mut d: Dictation, job: u64, move heard: Heard, mut out: V
     for q in mut d.queue {
         if q.job == job && !q.done {
             q.done = true
-            q.heard = Heard { text: if heard.verbatim { heard.text.clone() } else { output_trim(heard.text) }, language: heard.language.clone(), clip: heard.clip.clone(), verbatim: heard.verbatim, amends: heard.amends.clone() }
+            q.heard = Heard { text: if heard.verbatim { heard.text.clone() } else { output_trim(heard.text) }, language: heard.language.clone(), clip: heard.clip.clone(), verbatim: heard.verbatim, amends: heard.amends.clone(), said: heard.said.clone(), tidied: heard.tidied.clone() }
         }
     }
     // Deliver from the front only, so pastes keep submission order.

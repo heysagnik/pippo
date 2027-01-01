@@ -109,10 +109,10 @@ priv fn ui_foot(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
             ui_icon_button(mut v, "update", .Download, label, t, .Page(.Settings))
         } else {
             let touch = ui_touch(mut v, "update", t)
-            let style = v.style(ui.Style {
+            let style = v.style(ui_ringed(touch, t, ui.Style {
                 font: ui_font(12.0, UI_FACE_MEDIUM, 16.0), color: .Some(t.text), bg: .Some(touch.fill(t.field, t.lit, t.down)),
                 radius: UI_R, scale: 1.0 - UI_SINK * touch.held, pad: ui.Insets.xy(UI_S, 6.0), text_align: .Some(.Center),
-            })
+            }))
             v.button_box("update", label, .Hug, .Fixed { pt: UI_CONTROL }, style, .Page(.Settings))
         }
     }
@@ -121,7 +121,7 @@ priv fn ui_foot(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
 priv fn ui_item(mut v: ui.View<UiMsg>, icon: UiIcon, label: str, on: bool, height: f32, t: UiTheme, move msg: UiMsg) {
     let touch = ui_touch(mut v, label, t)
     let ink = if on { t.text } else { t.muted }
-    let style = v.style(ui.Style { radius: UI_R, bg: .Some(if on { ui_clear() } else { touch.tint(t) }), scale: 1.0 - UI_SINK * touch.held })
+    let style = v.style(ui_ringed(touch, t, ui.Style { radius: UI_R, bg: .Some(if on { ui_clear() } else { touch.tint(t) }), scale: 1.0 - UI_SINK * touch.held }))
     v.row(label, ui.Box { style, h: .Fixed { pt: height }, gap: UI_S, align: .Center, justify: if t.narrow() { .Center } else { .Start }, pad: ui.Insets.xy(if t.narrow() { 0.0 } else { UI_S }, 0.0) }) { mut v =>
         ui_icon(mut v, "icon", icon, ink)
         if !t.narrow() {

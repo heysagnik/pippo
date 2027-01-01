@@ -1,0 +1,38 @@
+namespace pippo
+
+test "a report names the device and keeps only the newest of the log" {
+    let lines: Vec<str> = []
+    for at in 0..100 {
+        lines.push("line $at")
+    }
+    let text = report_text("Windows 10", Settings {}, std.text.join(lines, "\n"))
+    assert text.contains("Windows 10") && text.contains("line 99") && !text.contains("line 39\n")
+    assert report_text("x", Settings {}, "").contains("Nothing has been logged.")
+}
+
+test "the issue page opens with the report written in, cut to fit" {
+    let short = report_link("https://x/new?title=P", "pippo 1\nWindows\nSpeech\n\nboom at 3")
+    assert short.starts_with("https://x/new?title=P&body=What%20happened") && short.contains("boom%20at%203")
+    let lines: Vec<str> = ["pippo 1", "Windows", "Speech", ""]
+    for at in 0..400 {
+        lines.push("problem number $at with some words")
+    }
+    let long = report_link("https://x/new?title=P", std.text.join(lines, "\n"))
+    assert long.len() <= 6000 && long.contains("Windows") && long.contains("number%20399") && !long.contains("number%200%20")
+}
+
+test "noted errors and crashes are both reported" {
+    provide { std.sys.MemFs } {
+        report_note("/d", "first")
+        report_note("/d", "second")
+        std.sys.write_text(report_crash_path("/d"), "crash here\n")?
+        assert report_read("/d") == "first\nsecond\ncrash here\n"
+    }
+}
+
+test "a dictation is logged without its words" {
+    let line = report_dictation(5, 3, 420, true, "en", "send the secret plan", true)
+    assert line == "5 3s audio, 420 ms, en: 4 words, Smart tidy"
+    assert report_dictation(5, 1, 90, true, "en", "", false) == "5 1s audio, 90 ms, en: no speech found"
+    assert report_dictation(5, 1, 90, false, "", "", false) == "5 1s audio, 90 ms, : failed"
+}

@@ -67,7 +67,7 @@ test "tail is 200 ms then pads and pastes" {
 test "silence is gated and tail audio does not count" {
     let d = Dictation.new()
     let _ = dt_key(mut d, .Start, 0)
-    let _ = d.step(.Chunk { mic: 1, level_dbfs: -51.0, dur_ms: 100, at_ms: 100 })
+    let _ = d.step(.Chunk { mic: 1, level_dbfs: -71.0, dur_ms: 100, at_ms: 100 })
     let _ = dt_key(mut d, .Finish, 400)
     let out = dt_chunk(mut d, 1, 600)
     assert dt_has(out, .DropJob { job: 1 })

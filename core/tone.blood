@@ -1,0 +1,61 @@
+namespace pippo
+
+// How the words should sound where they are going.
+
+@derive(Copy, Eq, Show)
+pub enum Tone {
+    Plain
+    Formal
+    Casual
+}
+
+priv fn tone_entry(list: str, program: str, titles: Vec<str>) -> bool {
+    for entry in list.split("|") {
+        let parts = entry.split("=")
+        let name = std.text.lower(parts[0])
+        if titles.len() > 0 {
+            for title in titles {
+                if title == name {
+                    return true
+                }
+            }
+        } else if parts.len() > 1 {
+            for file in parts[1].split(",") {
+                if file == program {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The parts a tab's title is made of, as in "(3) WhatsApp - Google Chrome".
+priv fn tone_titles(title: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let plain = std.text.lower(title).replace(" | ", " - ").replace(" — ", " - ").replace(" – ", " - ").replace(" • ", " - ")
+    for part in plain.split(" - ") {
+        let name = part.trim().clone()
+        if name.starts_with("(") {
+            let pieces = name.split(") ")
+            if pieces.len() == 2 {
+                name = pieces[1].clone()
+            }
+        }
+        parts.push(name)
+    }
+    parts
+}
+
+/// Email and work chat are formal, personal chat casual, everything else as said.
+pub fn tone_for(program: str, title: str) -> Tone {
+    let file = std.text.lower(program)
+    let titles: Vec<str> = if TONE_BROWSERS.contains(" $file ") { tone_titles(title) } else { [] }
+    if tone_entry(TONE_EMAIL, file, titles) || tone_entry(TONE_WORK_CHAT, file, titles) {
+        return .Formal
+    }
+    if tone_entry(TONE_CHAT, file, titles) {
+        return .Casual
+    }
+    .Plain
+}

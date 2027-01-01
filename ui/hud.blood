@@ -98,7 +98,7 @@ pub fn ui_follow(current: f32, target: f32, seconds: f32) -> f32 {
 }
 
 /// `shown` is how far it has appeared, and `scale` the window's device pixels per point.
-pub fn ui_hud(overlay: Overlay, wave: UiWave, shown: f32, scale: f32, mut v: ui.View<UiMsg>, now_ms: u64) {
+pub fn ui_hud(overlay: Overlay, flash: str, wave: UiWave, shown: f32, scale: f32, mut v: ui.View<UiMsg>, now_ms: u64) {
     let listening = overlay == .Listening
     let seconds = (now_ms % 1800000).to_f32() / 1000.0
     // Whole device pixels, so that the pill's edges are sharp.
@@ -110,12 +110,20 @@ pub fn ui_hud(overlay: Overlay, wave: UiWave, shown: f32, scale: f32, mut v: ui.
         let width = v.spring("width", if listening { HUD_LISTENING_W } else { HUD_BUSY_W }, HUD_MORPH)
         v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
             let pill = v.style(ui.Style { bg: .Some(ui_hex(HUD_PILL)), corners: .Capsule, border_w: 1.0, border: .Some(ui_hex(0x3f3f42)) })
-            v.row("pill", ui.Box { style: pill, w: .Fixed { pt: width }, h: .Fixed { pt: height } }) { mut _v => }
+            if flash.is_empty() {
+                v.row("pill", ui.Box { style: pill, w: .Fixed { pt: width }, h: .Fixed { pt: height } }) { mut _v => }
+            } else {
+                v.row("name", ui.Box { style: pill, w: .Hug, h: .Fixed { pt: height }, pad: ui.Insets.xy(14.0, 4.0) }) { mut v =>
+                    ui_text(mut v, "language", flash, .Hug, ui_small(), ui_hex(0xf5f5f5))
+                }
+            }
         }
-        v.canvas("wave", ui.Size { w: UI_HUD_W, h: UI_HUD_H }) { mut c, _t =>
-            ui_wave(mut c, wave, top + height / 2.0, width, shown, seconds)
+        if flash.is_empty() {
+            v.canvas("wave", ui.Size { w: UI_HUD_W, h: UI_HUD_H }) { mut c, _t =>
+                ui_wave(mut c, wave, top + height / 2.0, width, shown, seconds)
+            }
         }
-        v.describe_label(if listening { "Listening" } else { "Transcribing" })
+        v.describe_label(if !flash.is_empty() { flash.clone() } else if listening { "Listening" } else { "Transcribing" })
     }
 }
 

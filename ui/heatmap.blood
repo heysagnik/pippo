@@ -1,8 +1,11 @@
 namespace pippo
 
-pub const UI_HEAT_WEEKS: u64 = 20
-priv const UI_HEAT_CELL: f32 = 10.0
-priv const UI_HEAT_GAP: f32 = 3.0
+/// The space between two days, as a part of a day's side.
+priv const UI_HEAT_SPACING: f32 = 0.2
+priv const UI_HEAT_NAMES_W: f32 = 30.0
+priv const UI_HEAT_MONTH_H: f32 = 16.0
+priv const UI_HEAT_KEY: f32 = 10.0
+priv const UI_HEAT_MONTHS: str = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
 
 pub fn ui_heat_level(words: u64, most: u64) -> u64 {
     if words == 0 || most == 0 {
@@ -15,10 +18,6 @@ priv fn ui_heat_color(level: u64, t: UiTheme) -> ui.Color {
     if level == 0 { t.field } else { t.field.mix_srgb(t.accent, 0.25 * level.to_f32()) }
 }
 
-priv fn ui_heat_first(today: u64) -> u64 {
-    today.saturating_sub(usage_weekday(today) + 7 * (UI_HEAT_WEEKS - 1))
-}
-
 priv struct UiHeatTotals {
     words: u64
     days: u64
@@ -27,7 +26,7 @@ priv struct UiHeatTotals {
 
 priv fn ui_heat_totals(usage: Usage, today: u64) -> UiHeatTotals {
     let totals = UiHeatTotals { words: 0, days: 0, most: 0 }
-    for day in ui_heat_first(today)..today + 1 {
+    for day in usage_year(today).first..today + 1 {
         let words = usage.on(day)
         if words > 0 {
             totals.words += words
@@ -49,30 +48,109 @@ pub fn ui_heat_summary(usage: Usage, today: u64) -> str {
 }
 
 pub fn ui_heatmap(mut v: ui.View<UiMsg>, usage: Usage, today: u64, t: UiTheme) {
-    ui_section(mut v, "usage", "Last $UI_HEAT_WEEKS weeks", UI_S, t) { mut v =>
+    ui_section(mut v, "usage", "${usage_year(today).number}", UI_S, t) { mut v =>
         ui_card(mut v, "card", t) { mut v =>
             v.col("body", ui.Box { gap: UI_S, pad: ui.Insets.xy(0.0, UI_M) }) { mut v =>
-                ui_heat_grid(mut v, usage, today, t)
+                let pointed = ui_heat_grid(mut v, usage, today, t)
+                let said = if pointed is .Some(day) { ui_heat_day(usage, day) } else { ui_heat_summary(usage, today) }
                 v.describe_label(ui_heat_summary(usage, today))
-                ui_text(mut v, "summary", ui_heat_summary(usage, today), .Fill, ui_small(), t.muted)
+                ui_inline_row(mut v, "foot") { mut v =>
+                    ui_text(mut v, "summary", said, .Fill, ui_small(), t.muted)
+                    ui_heat_key(mut v, t)
+                }
             }
         }
     }
 }
 
-priv fn ui_heat_grid(mut v: ui.View<UiMsg>, usage: Usage, today: u64, t: UiTheme) {
-    let first = ui_heat_first(today)
+priv fn ui_heat_month(month: u64) -> str { UI_HEAT_MONTHS[month * 4..month * 4 + 3].clone() }
+
+/// What was dictated on one day.
+pub fn ui_heat_day(usage: Usage, day: u64) -> str {
+    let date = usage_date(day)
+    let words = usage.on(day)
+    let count = if words == 0 { "nothing dictated" } else if words == 1 { "1 word" } else { "$words words" }
+    "${date.of_month} ${ui_heat_month(date.month)}: $count"
+}
+
+priv fn ui_heat_key(mut v: ui.View<UiMsg>, t: UiTheme) {
+    v.row("key", ui.Box { w: .Hug, gap: UI_XS, align: .Center }) { mut v =>
+        ui_text(mut v, "less", "Less", .Hug, ui_small(), t.muted)
+        for level in 0u64..5 {
+            ui_box(mut v, "level-$level", .Fixed { pt: UI_HEAT_KEY }, .Fixed { pt: UI_HEAT_KEY }, ui_heat_color(level, t), 2.0)
+        }
+        ui_text(mut v, "more", "More", .Hug, ui_small(), t.muted)
+    }
+}
+
+/// A day's side such that the year and its weekday names fill the card.
+priv fn ui_heat_cell(weeks: u64, t: UiTheme) -> f32 {
+    let card = std.num.min<f32>(t.place.width - t.sidebar() - 2.0 * t.pad(), UI_COLUMN)
+    let inside = card - 2.0 * t.card_pad() - 2.0 - UI_HEAT_NAMES_W
+    let columns = weeks.to_f32()
+    inside / (columns + columns * UI_HEAT_SPACING)
+}
+
+/// A month's name over the week it starts in, each as wide as its weeks.
+priv fn ui_heat_months(mut v: ui.View<UiMsg>, monday: u64, weeks: u64, first: u64, pitch: f32, t: UiTheme) {
+    let starts: Vec<u64> = []
+    for week in 0..weeks {
+        let sunday = monday + 7 * week + 6
+        if usage_year(sunday).first == first && (week == 0 || usage_date(sunday).of_month <= 7) {
+            starts.push(week)
+        }
+    }
+    v.row("months", ui.Box { h: .Fixed { pt: UI_HEAT_MONTH_H } }) { mut v =>
+        ui_box(mut v, "names", .Fixed { pt: UI_HEAT_NAMES_W }, .Fixed { pt: 1.0 }, t.raised, 0.0)
+        for at in 0..starts.len() {
+            let end = if at + 1 < starts.len() { starts[at + 1] } else { weeks }
+            let month = usage_date(monday + 7 * starts[at] + 6).month
+            v.col("month-$month", ui.Box { w: .Fixed { pt: (end - starts[at]).to_f32() * pitch } }) { mut v =>
+                ui_text(mut v, "name", ui_heat_month(month), .Fill, ui_small(), t.muted)
+            }
+        }
+    }
+}
+
+/// The year, a column for each week; returns the day under the pointer.
+priv fn ui_heat_grid(mut v: ui.View<UiMsg>, usage: Usage, today: u64, t: UiTheme) -> Option<u64> {
+    let year = usage_year(today)
+    let monday = year.first - usage_weekday(year.first)
+    let weeks = (year.first + year.days - monday + 6) / 7
     let most = ui_heat_totals(usage, today).most
-    v.row("grid", ui.Box { gap: UI_HEAT_GAP }) { mut v =>
-        for week in 0..UI_HEAT_WEEKS {
-            v.col("week-$week", ui.Box { w: .Fixed { pt: UI_HEAT_CELL }, gap: UI_HEAT_GAP }) { mut v =>
-                for row in 0u64..7 {
-                    let day = first + 7 * week + row
-                    if day <= today {
-                        ui_box(mut v, "day-$row", .Fixed { pt: UI_HEAT_CELL }, .Fixed { pt: UI_HEAT_CELL }, ui_heat_color(ui_heat_level(usage.on(day), most), t), 2.0)
+    let cell = ui_heat_cell(weeks, t)
+    let gap = cell * UI_HEAT_SPACING
+    let pointed: Option<u64> = .None
+    ui_heat_months(mut v, monday, weeks, year.first, cell + gap, t)
+    v.row("grid", ui.Box {}) { mut v =>
+        v.col("weekdays", ui.Box { w: .Fixed { pt: UI_HEAT_NAMES_W }, gap }) { mut v =>
+            for row in 0u64..7 {
+                let name = if row == 0 { "Mon" } else if row == 2 { "Wed" } else if row == 4 { "Fri" } else { "" }
+                v.col("name-$row", ui.Box { h: .Fixed { pt: cell }, justify: .Center }) { mut v =>
+                    ui_text(mut v, "name", name, .Fill, ui_small(), t.muted)
+                }
+            }
+        }
+        v.row("weeks", ui.Box { gap }) { mut v =>
+            for week in 0..weeks {
+                v.col("week-$week", ui.Box { w: .Fixed { pt: cell }, gap }) { mut v =>
+                    for row in 0u64..7 {
+                        let day = monday + 7 * week + row
+                        if day < year.first + year.days {
+                            let key = "day-$row"
+                            let over = day >= year.first && v.is_hovered(v.scope_id().child(key))
+                            if over {
+                                pointed = .Some(day)
+                            }
+                            let color = if day < year.first { t.raised } else { ui_heat_color(ui_heat_level(usage.on(day), most), t) }
+                            let edge = if day == today || over { t.text } else { color }
+                            let style = v.style(ui.Style { bg: .Some(color), radius: 2.0, border_w: 1.0, border: .Some(edge) })
+                            v.col(key, ui.Box { style, h: .Fixed { pt: cell } }) { mut v => v.describe_label(ui_heat_day(usage, day)) }
+                        }
                     }
                 }
             }
         }
     }
+    pointed
 }

@@ -72,7 +72,7 @@ pub struct App {
 pub fn App.new(io: DeskCall -> DeskReply, settings: Settings, last: str) -> App {
     let app = App {
         listening: settings.listen_at_start, sounds: settings.sounds, others: settings.others, lower_to: settings.lower_to, learn: settings.learn,
-        hotkey: app_hotkey(AppBinding { shortcut: settings.shortcut, mode: settings.mode, paste_last: settings.paste_last, undo_last: settings.undo_last }),
+        hotkey: app_hotkey(AppBinding { shortcut: settings.shortcut, mode: settings.mode, paste_last: settings.paste_last, undo_last: settings.undo_last, language: settings.language_keys }),
         paused_apps: app_lowered(settings.paused_apps),
         last: last.clone(),
         dictation: Dictation.new(),
@@ -319,7 +319,7 @@ priv fn app_key(io: DeskCall -> DeskReply, mut app: App, event: KeyEvent) {
     if action == .Start || (event.down && (action == .Finish || app.hotkey.phase == .Armed)) {
         app_do(io, .ArmMask { vk: app.hotkey.shortcut.vk })
     }
-    if action == .Start || action == .PasteLast || action == .UndoLast {
+    if action == .Start || action == .PasteLast || action == .UndoLast || action == .SwitchLanguage {
         app_watch_end(io, mut app)
     }
     if action == .Start {
@@ -331,6 +331,10 @@ priv fn app_key(io: DeskCall -> DeskReply, mut app: App, event: KeyEvent) {
     }
     if action == .PasteLast || action == .UndoLast {
         app_repeat(io, mut app, action, event.at_ms)
+    } else if action == .SwitchLanguage {
+        app_do(io, .ArmMask { vk: 0 })
+        app_feed(io, mut app, .Hotkey { action: .Cancel, at_ms: event.at_ms })
+        app_do(io, .NextLanguage)
     } else if action != .None {
         app_feed(io, mut app, .Hotkey { action, at_ms: event.at_ms })
     }

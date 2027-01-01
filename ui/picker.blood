@@ -2,6 +2,8 @@ namespace pippo
 
 priv const UI_WAIT_W: f32 = 72.0
 priv const UI_WRONG_MOST: u64 = 500
+priv const UI_BAR_STEPS: u64 = 50
+priv const UI_BAR_H: f32 = 4.0
 
 pub fn ui_wait_text(ms: u64) -> str {
     if ms == 0 {
@@ -58,6 +60,22 @@ priv fn ui_pick_actions(mut v: ui.View<UiMsg>, pick: UiPick, m: UiModel, t: UiTh
     }
 }
 
+/// How much of the download is here, as a bar and in bytes.
+priv fn ui_pick_progress(mut v: ui.View<UiMsg>, m: UiModel, t: UiTheme) {
+    let .Some(download) = m.download else { return }
+    let here = m.fetched_bytes
+    for at in 0..download.at {
+        here += download.files[at].bytes
+    }
+    let filled = m.download_percent() * UI_BAR_STEPS / 100
+    v.row("bar", ui.Box { pad: ui.Insets.xy(0.0, UI_XS) }) { mut v =>
+        for step in 0..UI_BAR_STEPS {
+            ui_box(mut v, "step-$step", .Fill, .Fixed { pt: UI_BAR_H }, if step < filled { t.accent } else { t.track }, 0.0)
+        }
+    }
+    ui_text(mut v, "bytes", "${library_size(here)} of ${library_size(download.total())}", .Fill, ui_small(), t.muted)
+}
+
 priv fn ui_pick_row(mut v: ui.View<UiMsg>, pick: UiPick, m: UiModel, t: UiTheme) {
     v.row(pick.key, ui.Box { gap: UI_M, align: .Center, pad: ui.Insets.xy(0.0, UI_ROW_PAD) }) { mut v =>
         v.col("copy", ui.Box { gap: 2.0 }) { mut v =>
@@ -66,6 +84,9 @@ priv fn ui_pick_row(mut v: ui.View<UiMsg>, pick: UiPick, m: UiModel, t: UiTheme)
                 ui_text(mut v, "detail", pick.detail, .Fill, ui_prose(), t.muted)
             }
             ui_pick_figures(mut v, pick, t)
+            if pick.state == .Fetching {
+                ui_pick_progress(mut v, m, t)
+            }
         }
         ui_pick_actions(mut v, pick, m, t)
     }

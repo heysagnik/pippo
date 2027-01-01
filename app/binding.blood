@@ -6,25 +6,28 @@ priv struct AppBinding {
     mode: ShortcutMode
     paste_last: Shortcut
     undo_last: Shortcut
+    language: Shortcut
 }
 
 priv fn app_binding(app: App) -> AppBinding {
-    AppBinding { shortcut: app.hotkey.shortcut, mode: app.hotkey.mode, paste_last: app.hotkey.paste_last, undo_last: app.hotkey.undo_last }
+    AppBinding { shortcut: app.hotkey.shortcut, mode: app.hotkey.mode, paste_last: app.hotkey.paste_last, undo_last: app.hotkey.undo_last, language: app.hotkey.language }
 }
 
 priv fn app_hotkey(binding: AppBinding) -> HotkeyState {
     let hotkey = HotkeyState.new(binding.shortcut, binding.mode, binding.paste_last)
     hotkey.undo_last = binding.undo_last
+    hotkey.language = binding.language
     hotkey
 }
 
-priv fn app_slots() -> Vec<ShortcutSlot> { [.Dictation, .PasteLast, .UndoLast] }
+priv fn app_slots() -> Vec<ShortcutSlot> { [.Dictation, .PasteLast, .UndoLast, .Language] }
 
 priv fn binding_shortcut(binding: AppBinding, slot: ShortcutSlot) -> Shortcut {
     match slot {
         .Dictation => binding.shortcut,
         .PasteLast => binding.paste_last,
         .UndoLast => binding.undo_last,
+        .Language => binding.language,
     }
 }
 
@@ -33,6 +36,7 @@ priv fn binding_with(binding: AppBinding, slot: ShortcutSlot, shortcut: Shortcut
         .Dictation => AppBinding { shortcut, ..binding },
         .PasteLast => AppBinding { paste_last: shortcut, ..binding },
         .UndoLast => AppBinding { undo_last: shortcut, ..binding },
+        .Language => AppBinding { language: shortcut, ..binding },
     }
 }
 
@@ -50,6 +54,7 @@ priv fn slot_use(slot: ShortcutSlot) -> str {
         .Dictation => "That starts a dictation",
         .PasteLast => "That pastes the last dictation",
         .UndoLast => "That takes back the last paste",
+        .Language => "That switches the language",
     }
 }
 

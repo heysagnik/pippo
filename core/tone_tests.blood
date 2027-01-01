@@ -1,0 +1,22 @@
+namespace pippo
+
+test "the tone follows the program, and in a browser the tab" {
+    assert tone_for("OUTLOOK.EXE", "Inbox") == .Formal
+    assert tone_for("slack.exe", "general") == .Formal
+    assert tone_for("WhatsApp.exe", "WhatsApp") == .Casual
+    assert tone_for("chrome.exe", "(3) WhatsApp - Google Chrome") == .Casual
+    assert tone_for("msedge.exe", "Mail - Asha - Outlook") == .Formal
+    assert tone_for("chrome.exe", "Inbox (2) - a@b.com - Gmail - Google Chrome") == .Formal
+    assert tone_for("chrome.exe", "How to use Slack - Google Search - Google Chrome") == .Plain
+    assert tone_for("code.exe", "slack - Visual Studio Code") == .Plain
+    assert tone_for("", "") == .Plain
+}
+
+test "a change of tone keeps the facts and adds no story" {
+    assert tone_accepts("thanks for sending the file to Priya at 5", "Thank you for sending the file to Priya at 5.")
+    assert !tone_accepts("got it will do", "I have received the confirmation that I will be able to attend the meeting.")
+    assert !tone_accepts("send it to Priya by friday please", "Please send it by Friday.")
+    assert !tone_accepts("i can not come on monday", "I will come on Monday.")
+    assert !tone_accepts("the total is 500 rupees", "The total is 600 rupees.")
+    assert polish_tone_prompt(.Casual, "hello there").contains("Make this dictation casual.\n\nhello there")
+}

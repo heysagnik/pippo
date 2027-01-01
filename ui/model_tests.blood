@@ -384,17 +384,108 @@ pub fn ui_page_settings(page: UiPage, m: UiModel) -> Vec<UiSetting> {
     settings
 }
 
-test "a clear fix joins at once and undo takes it back for good" {
+test "a clear fix joins at once and removing it is for good" {
     provide { std.sys.MemFs } {
         let m = UiModel.load("/d", 0)
         let fix = Correction { heard: "github", written: "GitHub", sure: true }
         assert m.update(.Corrected([Correction { heard: fix.heard.clone(), written: fix.written.clone(), sure: true }]), 0) is .Configure
-        assert m.notice == "Learned “GitHub”"
         assert m.config().vocabulary == "github => GitHub"
-        assert m.update(.Unlearn, 0) is .Configure
+        assert m.update(.RemoveWord(0), 0) is .Configure
         assert m.config().vocabulary == ""
-        assert m.update(.Unlearn, 0) is .None
         assert m.update(.Corrected([Correction { heard: fix.heard.clone(), written: fix.written.clone(), sure: true }]), 0) is .None
         assert m.config().vocabulary == ""
+    }
+}
+
+test "a dictation put right is saved with what was heard" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.Delivered { heard: Heard { text: "ping dr about the MRA", said: "ping dr about the m r i" }, app: "a.exe" }, 1)
+        let _ = m.update(.Mark(1), 2)
+        assert m.meant == "ping dr about the MRA"
+        m.meant = "Ping Dr. about the MRI."
+        let _ = m.update(.SaveMeant, 4)
+        assert m.marking == 0
+        assert m.history.entries[0].text == "Ping Dr. about the MRI."
+        let kept = std.sys.Fs.read_text("/d/corrections.jsonl")?
+        assert kept.contains("m r i") && kept.contains("MRA") && kept.contains("MRI")
+    }
+}
+
+test "experiments are off until chosen, and entries keep each step" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        assert !m.settings.stages && !m.config().tone_by_app && !m.experiments_open
+        assert ui_page_settings(.Settings, m).contains(.Experiments)
+        let _ = m.update(.ToggleExperiments, 1)
+        let _ = m.update(.ToggleStages, 1)
+        let _ = m.update(.ToggleTone, 1)
+        assert m.experiments_open && m.settings.stages && m.config().tone_by_app
+        let _ = m.update(.Delivered { heard: Heard { text: "Done.", said: "um done", tidied: "Done." }, app: "a.exe" }, 2)
+        assert m.history.entries[0].said == "um done" && m.history.entries[0].tidied == "Done."
+    }
+}
+
+test "an entry with a recording can be played" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.Delivered { heard: Heard { text: "Done.", clip: "1.wav" }, app: "a.exe" }, 2)
+        let effect = m.update(.Play(m.history.entries[0].id), 3)
+        assert effect is .Play(path) && path == "/d/recordings/1.wav"
+        let id = m.history.entries[0].id
+        assert m.update(.Play(id), 4) is .PauseClip(held) && held
+        assert m.update(.Play(id), 5) is .PauseClip(still) && !still
+        let _ = m.update(.Played, 6)
+        assert m.playing == 0
+    }
+}
+
+test "the language shortcut goes between English and the other language" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        for model in mut m.models {
+            model.installed = true
+        }
+        m.settings.auto = false
+        m.settings.speech = Speech { model: "en-es-it-pt", language: "en" }
+        let first = m.update(.NextLanguage, 1)
+        assert first is .Configure
+        assert speech_base(m.config().speech.language) == "hi" && m.flash == "Hindi"
+        let _ = m.update(.NextLanguage, 2)
+        assert speech_base(m.config().speech.language) == "en" && m.flash == "English"
+        let _ = m.update(.Show(.Listening), 3)
+        assert m.flash.is_empty()
+    }
+}
+
+test "one entry's details are open at a time" {
+    provide { std.sys.MemFs } {
+        let m = UiModel.load("/d", 0)
+        let _ = m.update(.Detail(1), 1)
+        let _ = m.update(.Detail(2), 2)
+        assert m.detailed == 2
+        let _ = m.update(.Detail(2), 3)
+        assert m.detailed == 0
+    }
+}
+
+test "a dictation's controls are named by its first words" {
+    assert ui_named("send the report\nto Priya before five please") == "send the report to Priya before"
+    assert ui_named("hi") == "hi"
+}
+
+test "the other language can be any but English" {
+    provide { std.sys.MemFs } {
+        let m = pages_model(.Settings)
+        m.settings.engine = .Parakeet
+        let offered = ui_other_languages(m)
+        assert offered.contains("ru")
+        assert !offered.contains("en")
+        let _ = m.update(.OtherLanguage("ru"), 0)
+        assert m.settings.other_language == "ru"
+        m.settings.model_language = "en"
+        let _ = m.update(.NextLanguage, 0)
+        assert m.settings.model_language == "ru"
+        assert m.settings.engine == .Parakeet
     }
 }

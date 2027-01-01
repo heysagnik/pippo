@@ -41,6 +41,9 @@ priv fn ui_history_list(mut v: ui.View<UiMsg>, m: UiModel, found: Vec<u64>, t: U
             }
             drawn += 1
             ui_past_row(m, mut v, m.history.entries[row], t, now_ms)
+            if m.marking == m.history.entries[row].id {
+                ui_put_right(m, mut v, t)
+            }
         }
     }
 }
@@ -52,6 +55,9 @@ priv fn ui_past_row(m: UiModel, mut v: ui.View<UiMsg>, entry: HistoryEntry, t: U
     v.row("entry-$id", ui.Box { style, gap: UI_M, pad: ui.Insets.xy(0.0, UI_M) }) { mut v =>
         v.col("copy", ui.Box { gap: UI_XS }) { mut v =>
             ui_text(mut v, "text", entry.text, .Fill, ui_prose(), t.text)
+            if m.settings.stages {
+                ui_stages(m, mut v, entry, t)
+            }
             let facts: Vec<str> = []
             if !entry.app.is_empty() {
                 facts.push(entry.app.clone())
@@ -63,12 +69,68 @@ priv fn ui_past_row(m: UiModel, mut v: ui.View<UiMsg>, entry: HistoryEntry, t: U
             facts.push(if m.rehearing == id { "Transcribing…" } else { ui_age(entry.at_ms, now_ms) })
             ui_text(mut v, "facts", std.text.join(facts, " · "), .Fill, ui_small(), t.muted)
         }
+        let said = ui_named(entry.text)
         v.row("actions", ui.Box { w: .Hug }) { mut v =>
             if !entry.clip.is_empty() {
-                ui_icon_button(mut v, "again", .RotateClockwise, "Transcribe again", t, .Rehear(id))
+                let sounding = m.playing == id && !m.paused
+                ui_icon_button(mut v, "play", if sounding { .PlayerPause } else { .PlayerPlay }, if sounding { "Pause: $said" } else { "Play recording: $said" }, t, .Play(id))
+                ui_icon_button(mut v, "again", .RotateClockwise, "Transcribe again: $said", t, .Rehear(id))
             }
-            ui_icon_button(mut v, "copy", .Copy, "Copy", t, .Copy(id))
-            ui_icon_button(mut v, "delete", .Trash, "Delete", t, .Delete(id))
+            ui_icon_button(mut v, "fix", .Pencil, "Fix and save for training: $said", t, .Mark(if m.marking == id { 0 } else { id }))
+            ui_icon_button(mut v, "copy", .Copy, "Copy: $said", t, .Copy(id))
+            ui_icon_button(mut v, "delete", .Trash, "Delete: $said", t, .Delete(id))
         }
     }
+}
+
+priv fn ui_put_right(m: UiModel, mut v: ui.View<UiMsg>, t: UiTheme) {
+    v.col("put-right", ui.Box { gap: UI_S, pad: ui.Insets.xy(0.0, UI_S) }) { mut v =>
+        ui_text(mut v, "label", "What you meant. Saved only on this PC.", .Fill, ui_small(), t.muted)
+        ui_text_box(m, mut v, .Meant, "Type what you meant", m.meant, t)
+        ui_inline_row(mut v, "choices") { mut v =>
+            ui_button(mut v, "save", "Save", t, t.text, .SaveMeant)
+            ui_button(mut v, "cancel", "Cancel", t, t.muted, .Mark(0))
+        }
+    }
+}
+
+/// The words at each step, from the speech model on, behind a row that opens.
+priv fn ui_stages(m: UiModel, mut v: ui.View<UiMsg>, entry: HistoryEntry, t: UiTheme) {
+    let open = m.detailed == entry.id
+    let shown = ui.clamp01(v.spring("shown", if open { 1.0 } else { 0.0 }, motion.SWIFT))
+    v.col("stages", ui.Box { gap: UI_XS, pad: ui.Insets.xy(0.0, UI_XS) }) { mut v =>
+        let touch = ui_touch(mut v, "head", t)
+        let head = v.style(ui_ringed(touch, t, ui.Style { radius: UI_R }))
+        v.row("head", ui.Box { style: head, w: .Hug, gap: UI_XS, align: .Center }) { mut v =>
+            ui_text(mut v, "label", "Details", .Hug, ui_small(), t.muted)
+            ui_chevron(mut v, "chevron", shown, t.muted)
+            v.on_click(.Detail(entry.id))
+            v.describe_label("Details of ${ui_named(entry.text)}, ${if open { "open" } else { "closed" }}")
+        }
+        if open {
+            let heard = if entry.said.is_empty() { "Not recorded for this entry" } else { entry.said.clone() }
+            let tidied = if entry.tidied.is_empty() { "Did not run" } else { entry.tidied.clone() }
+            ui_stage(mut v, "heard", "Heard", heard, t)
+            ui_stage(mut v, "tidied", "After Smart tidy", tidied, t)
+        }
+    }
+}
+
+priv fn ui_stage(mut v: ui.View<UiMsg>, key: str, title: str, words: str, t: UiTheme) {
+    v.col(key, ui.Box { gap: UI_XS, pad: ui.Insets.xy(0.0, UI_XS) }) { mut v =>
+        ui_text(mut v, "title", title, .Fill, ui_small(), t.muted)
+        ui_text(mut v, "words", words, .Fill, ui_prose(), t.text)
+    }
+}
+
+/// The first words of a dictation, to tell its controls from the next one's.
+pub fn ui_named(text: str) -> str {
+    let words = text.replace("\n", " ").split(" ")
+    let named: Vec<str> = []
+    for word in words {
+        if named.len() < 6 {
+            named.push(word.clone())
+        }
+    }
+    std.text.join(named, " ")
 }

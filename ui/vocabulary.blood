@@ -107,14 +107,16 @@ priv fn ui_word_row(mut v: ui.View<UiMsg>, at: u64, word: UiWord, learned: bool,
         v.col("heard", ui.Box {}) { mut v =>
             let spec = ui_input(mut v, word.heard, UI_M, t)
             v.field("input", "optional", word.heard, spec) { move text => .WordHeard { at, text } }
+            v.describe_label("Heard as")
         }
         v.col("written", ui.Box {}) { mut v =>
             let spec = ui_input(mut v, word.written, UI_M, t)
             v.field("input", "e.g. Cappuccino", word.written, spec) { move text => .WordWritten { at, text } }
+            v.describe_label("Written as")
         }
         if learned {
             ui_icon_button(mut v, "keep", .Check, "Keep as my own word", t, .KeepWord(at))
         }
-        ui_icon_button(mut v, "remove", .Trash, "Remove", t, .RemoveWord(at))
+        ui_icon_button(mut v, "remove", .Trash, "Remove ${word.written}", t, .RemoveWord(at))
     }
 }

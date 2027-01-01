@@ -15,10 +15,10 @@ pub enum UiWin {
 
 pub fn ui_draw(win: UiWin, m: UiModel, mut v: ui.View<UiMsg>, now_ms: u64) {
     if win == .Hud {
-        ui_hud(m.hud, m.wave, m.hud_shown, m.hud_scale, mut v, now_ms)
+        ui_hud(m.hud, m.flash, m.wave, m.hud_shown, m.hud_scale, mut v, now_ms)
         return
     }
-    let t = ui_theme(m.dark, UiPlace { held: m.held, menu_up: m.menu_up, menu_h: m.menu_h, width: v.width(), height: v.height() })
+    let t = ui_theme(m.dark, UiPlace { focused: m.focused, held: m.held, menu_up: m.menu_up, menu_h: m.menu_h, width: v.width(), height: v.height() })
     let back = v.style(ui.Style { bg: .Some(t.base) })
     v.stack("window", ui.Box { style: back, w: .Fill, h: .Fill }) { mut v =>
         if m.menu != .None {

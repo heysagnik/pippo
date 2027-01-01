@@ -4,6 +4,7 @@ priv fn UiModel.box_text(m: UiModel, at: UiBoxId) -> str {
     match at {
         .Try => m.try_text.clone(),
         .Snippet(i) => if i < m.snippets.items.len() { m.snippets.items[i].text.clone() } else { "" },
+        .Meant => m.meant.clone(),
     }
 }
 
@@ -14,6 +15,7 @@ priv fn UiModel.set_box_text(mut m: UiModel, at: UiBoxId, text: str) -> UiEffect
     match at {
         .Try => { m.try_text = text.clone() },
         .Snippet(i) => return m.set_snippet_text(i, text),
+        .Meant => { m.meant = text.clone() },
     }
     .None
 }

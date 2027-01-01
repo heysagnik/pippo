@@ -111,4 +111,4 @@ pippo downloads these only when you choose them. They are not part of pippo.
 - llama.cpp (https://github.com/ggml-org/llama.cpp), MIT License, Copyright (c) 2023-2026 The ggml authors. Its download includes the LLVM OpenMP runtime under the Apache License 2.0 with LLVM exceptions.
 - Cohere Transcribe 2 Nano by Cohere and Cohere Labs (https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), Apache License 2.0, in the GGUF conversion by ggml-org (https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF)
 - Parakeet Ultra by Moondream (https://huggingface.co/moondream/parakeet-ultra), post-trained from NVIDIA's parakeet-tdt-0.6b-v3, Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/), quantized to GGUF by handy-computer (https://huggingface.co/handy-computer/parakeet-ultra-gguf)
-- Qwen3.5 0.8B and 2B dictation cleanup models by Muesli (https://huggingface.co/Muesli-HQ), Apache License 2.0, based on Qwen3.5 by the Qwen team
+- Smart tidy model (https://huggingface.co/heysagnik/smart-tidy), CC BY-NC 4.0, a fine-tune of Qwen3.5 0.8B by the Qwen team (https://huggingface.co/Qwen), Apache License 2.0

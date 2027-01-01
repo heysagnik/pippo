@@ -4,6 +4,8 @@ const SHORT_CLIP_LEAST_PEAK: f32 = 0.02
 const SHORT_CLIP_QUIET_SHARE: f32 = 0.05
 const SHORT_CLIP_MARGIN: u64 = 800
 const SHORT_CLIP_LEAST_LENGTH: u64 = 24000
+const SHORT_CLIP_BOOST_PEAK: f32 = 0.5
+const SHORT_CLIP_BOOST_MOST: f32 = 100.0
 
 pub fn short_clip_peak(audio: Vec<f32>) -> f32 {
     let peak: f32 = 0.0
@@ -11,6 +13,16 @@ pub fn short_clip_peak(audio: Vec<f32>) -> f32 {
         peak = std.num.max<f32>(peak, short_clip_loudness(sample))
     }
     peak
+}
+
+pub fn short_clip_boosted(audio: Vec<f32>) -> Vec<f32> {
+    let peak = short_clip_peak(audio)
+    let gain: f32 = if peak > 0.0 { std.num.min<f32>(SHORT_CLIP_BOOST_PEAK / peak, SHORT_CLIP_BOOST_MOST) } else { 1.0 }
+    let boosted: Vec<f32> = []
+    for sample in audio {
+        boosted.push(sample * gain)
+    }
+    boosted
 }
 
 pub fn short_clip_trimmed(audio: Vec<f32>) -> Option<Vec<f32>> {

@@ -93,12 +93,12 @@ priv fn asr_bias(file: AsrFile, terms: str) needs { Tinyasr } {
 }
 
 /// The text of one clip spoken in `language`. Blocks for as long as recognition takes.
-pub fn asr_transcribe(model: AsrModel, language: str, terms: str, job: AsrJob) -> AsrDone needs { Tinyasr } {
+pub fn asr_transcribe(model: AsrModel, language: str, terms: str, job: AsrJob, beam: u32) -> AsrDone needs { Tinyasr } {
     let failed = AsrDone { job: job.job, ok: false, heard: Heard { text: "" } }
     let err = Vec.filled<u8>(256, 0)
     let opened = provide { std.mem.Arena } {
         try {
-            Tinyasr.file_new(model, std.ffi.CStr.from_str(language)?, 0, mut err.items.slice_mut(0, 256))
+            Tinyasr.file_new(model, std.ffi.CStr.from_str(language)?, beam, mut err.items.slice_mut(0, 256))
         } catch {
             std.Malformed { .. } => .None,
         }

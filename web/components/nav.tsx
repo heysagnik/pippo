@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 
 const link = 'flex min-h-11 items-center rounded-[10px] px-3 text-[15px] text-ink/70 transition-colors hover:bg-ink/5 hover:text-ink';
 
-export function Nav({ download, repo }: { download: string; repo: string }) {
+export function Nav({ repo }: { repo: string }) {
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
@@ -24,7 +24,7 @@ export function Nav({ download, repo }: { download: string; repo: string }) {
         <img src="/assets/wordmark-light.svg" alt="" width={58} height={24} />
       </a>
       <a href={repo} className={link}>GitHub</a>
-      <a href={download} className="btn-solid ml-1 inline-flex min-h-11 items-center px-4 text-sm font-medium">Download</a>
+      <a href="/download" className="btn-solid ml-1 inline-flex min-h-11 items-center px-4 text-sm font-medium">Download</a>
     </nav>
   );
 }

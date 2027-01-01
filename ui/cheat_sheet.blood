@@ -104,7 +104,7 @@ priv fn ui_command_line(mut v: ui.View<UiMsg>, line: u64, across: u64, group: Ui
 
 priv fn ui_command_tile(mut v: ui.View<UiMsg>, row: UiSay, open: bool, t: UiTheme) {
     let touch = ui_touch(mut v, "tile", t)
-    let style = v.style(ui.Style { radius: UI_R, bg: .Some(if open { t.field } else { touch.tint(t) }) })
+    let style = v.style(ui_ringed(touch, t, ui.Style { radius: UI_R, bg: .Some(if open { t.field } else { touch.tint(t) }) }))
     v.row("tile", ui.Box { style, gap: UI_M, align: .Center, pad: ui.Insets.all(UI_S) }) { mut v =>
         ui_command_key(mut v, ui_command_chip(row), t)
         v.col("copy", ui.Box {}) { mut v =>

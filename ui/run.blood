@@ -82,21 +82,21 @@ priv fn ui_choose_mic(settings: Settings) needs { NativeHost } {
     }
 }
 
-priv fn ui_show_notice(mut m: UiModel) needs { NativeHost } {
-    if m.notice.is_empty() {
-        return
-    }
-    let bytes = std.bytes.of_str(std.mem.replace(mut m.notice, ""))
-    NativeHost.notice(bytes.view_of())
-}
-
 /// Applies one message; true means the app should exit.
 priv fn ui_apply(mut m: UiModel, move msg: UiMsg, configs: std.sync.Channel<AsrConfig>, orders: std.sync.Channel<DriveOrder>, fetches: std.sync.Channel<SpeechFile>, again: std.sync.Channel<AsrAgain>, updates: std.sync.Channel<UpdateOrder>) -> bool needs { NativeHost, std.sys.Fs, std.sys.Clock } {
     let was_recording = m.recording
     let before = m.settings.clone()
     let metering = m.metering()
     let mic_use = ui_mic_use(m)
+    let error = m.error.clone()
+    if (msg is .Delete(id) && id == m.playing) || msg is .Clear {
+        NativeHost.clip_stop()
+        m.playing = 0
+    }
     let effect = m.update(move msg, ui_unix_ms())
+    if m.error != error && !m.error.is_empty() {
+        report_note(m.folder, "${ui_unix_ms()} ${m.error}")
+    }
     if m.recording != was_recording {
         let _ = orders.try_send(if m.recording is .Some(slot) { .Record(slot) } else { .Rest })
     }
@@ -111,7 +111,6 @@ priv fn ui_apply(mut m: UiModel, move msg: UiMsg, configs: std.sync.Channel<AsrC
     if ui_mic_use(m) != mic_use {
         NativeHost.mic_keep(ui_mic_use(m))
     }
-    ui_show_notice(mut m)
     match move effect {
         .None => {},
         .Configure => {
@@ -121,10 +120,22 @@ priv fn ui_apply(mut m: UiModel, move msg: UiMsg, configs: std.sync.Channel<AsrC
             let bytes = std.bytes.of_str(text)
             let _ = NativeHost.clipboard_set(bytes.view_of())
         },
+        .Report(text) => {
+            let bytes = std.bytes.of_str(text)
+            let _ = NativeHost.clipboard_set(bytes.view_of())
+            let page = std.bytes.of_str(report_link(UI_REPORT_PAGE, text))
+            m.error = if NativeHost.open(page.view_of()) != 0 { "" } else { "The report is copied. Windows could not open GitHub." }
+        },
         .Open(target) => {
             let bytes = std.bytes.of_str(target)
             m.error = if NativeHost.open(bytes.view_of()) != 0 { "" } else { "Windows could not open that." }
         },
+        .Play(path) => {
+            let bytes = std.bytes.of_str(path)
+            NativeHost.clip_play(bytes.view_of())
+        },
+        .PauseClip(paused) => NativeHost.clip_pause(if paused { 1 } else { 0 }),
+        .StopClip => NativeHost.clip_stop(),
         .Rehear(order) => {
             let _ = again.try_send(order.clone())
         },
@@ -187,9 +198,23 @@ priv fn ui_place_hud(mut w: ui.Window, place: Place) needs { ui.WindowHost } {
     let _ = w.set_panel_origin(area[0] + (area[2] - UI_HUD_W) / 2.0, y)
 }
 
+/// Wheel turns that move a page by one point.
+priv const UI_WHEEL_PER_POINT: f32 = 5.0
+
+/// Tab only reaches what is on screen, so the page follows the keyboard: a
+/// control near the edge is scrolled to the middle, which brings the next ones in.
+priv fn ui_follow_keyboard(rect: ui.Rect, window: ui.Size) needs { NativeHost } {
+    let sidebar: f32 = if window.w < 680.0 { 48.0 } else { 208.0 }
+    let low = rect.y + rect.h > window.h * 0.7
+    if rect.x < sidebar || !(low || rect.y < window.h * 0.2) {
+        return
+    }
+    NativeHost.wheel(((window.h * 0.5 - rect.y - rect.h / 2.0) * UI_WHEEL_PER_POINT).to_i32())
+}
+
 /// Notes the settings window's control that the pointer holds down, and where a
 /// menu opened from the one in use has room.
-priv fn ui_watch_controls(mut r: ui.app.Runner<UiWin, UiMsg>, mut m: UiModel) {
+priv fn ui_watch_controls(mut r: ui.app.Runner<UiWin, UiMsg>, mut m: UiModel) needs { NativeHost } {
     let .Some(at) = r.find_slot(.Main) else { return }
     let taken = r.take_slot(at)
     let .Some(slot) = move taken else { return }
@@ -201,7 +226,16 @@ priv fn ui_watch_controls(mut r: ui.app.Runner<UiWin, UiMsg>, mut m: UiModel) {
         m.menu_up = below < UI_MENU_H && above > below
         m.menu_h = std.num.min<f32>(UI_MENU_H, if m.menu_up { above } else { below })
     }
+    let focused = if slot.session.scene.focus_visible() { slot.session.scene.focused() } else { ui.NO_KEY }
+    let moved = focused != m.focused
+    if moved && m.menu == .None && slot.session.scene.rect_of(focused) is .Some(rect) {
+        ui_follow_keyboard(rect, slot.session.scene.vp())
+    }
     r.restore_slot(at, move slot)
+    if moved {
+        m.focused = focused
+        r.invalidate(.Main)
+    }
     if held != m.held {
         m.held = held
         r.invalidate(.Main)
@@ -302,6 +336,9 @@ priv fn ui_watch_apps(mut r: ui.app.Runner<UiWin, UiMsg>, mut m: UiModel) needs 
 pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Channel<AsrConfig>, orders: std.sync.Channel<DriveOrder>, fetches: std.sync.Channel<SpeechFile>, again: std.sync.Channel<AsrAgain>, updates: std.sync.Channel<UpdateOrder>, states: std.sync.Channel<UpdateState>) needs { NativeHost, ui.WindowHost, std.sys.Fs, std.sys.Clock } {
     let m = UiModel.load(folder, ui_unix_ms())
     m.gpu = NativeHost.gpu()
+    let machine = Vec.filled<u8>(512, 0)
+    let length = NativeHost.machine(mut machine.items.slice_mut(0, 512))
+    m.machine = (std.text.from_utf8_slice(machine.view_of()[0..length]) ?? "").clone()
     m.settle_speech()
     if m.setup is .None {
         m.speech_next = .Some(m.settings.speech.clone())
@@ -396,10 +433,6 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
             }
             r.invalidate_all()
         }
-        if NativeHost.take_unlearn() != 0 {
-            let _ = ui_apply(mut m, .Unlearn, configs, orders, fetches, again, updates)
-            r.invalidate_all()
-        }
         loop {
             let waiting = states.try_recv()
             let .Ok(state) = move waiting else { break }
@@ -428,6 +461,10 @@ pub fn ui_run(folder: str, events: std.sync.Channel<UiMsg>, configs: std.sync.Ch
         ui_paste_into_box(mut r, mut m)
         ui_select_on_double_click(mut r)
         ui_watch_apps(mut r, mut m)
+        if m.playing != 0 && NativeHost.clip_state() == 0 {
+            m.playing = 0
+            r.invalidate(.Main)
+        }
         let now_ns = r.now_ns()
         if now_ns - pruned_ns > UI_PRUNE_NS {
             pruned_ns = now_ns

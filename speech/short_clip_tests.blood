@@ -16,3 +16,9 @@ test "silence around a short clip is cut away" {
 test "a clip with no speech is not tried again" {
     assert short_clip_trimmed(Vec.filled<f32>(30000, 0.001)) is .None
 }
+
+test "a quiet clip is made louder and silence stays silent" {
+    let quiet = short_clip_boosted(Vec.filled<f32>(100, 0.01))
+    assert quiet[0] > 0.49 && quiet[0] < 0.51
+    assert short_clip_boosted(Vec.filled<f32>(100, 0.0))[0] == 0.0
+}

@@ -63,7 +63,7 @@ priv fn ui_inset(mut v: ui.View<UiMsg>, t: UiTheme, opacity: f32) -> ui.StyleId 
 
 priv fn ui_sounds(m: UiModel, at: UiOpening, t: UiTheme, mut v: ui.View<UiMsg>) {
     let sounds = m.settings.sounds
-    ui_sheet(mut v, at, "sounds", "Dictation sounds", "Mark where dictation starts and stops", m.error, .None, t, .Sounds(false)) { mut v, _room =>
+    ui_sheet(mut v, at, "sounds", "Dictation sounds", "Plays when recording starts and stops", m.error, .None, t, .Sounds(false)) { mut v, _room =>
         let on = v.spring("sounds-on", if sounds.on { 1.0 } else { 0.0 }, motion.SWIFT)
         let part = 0.4 + 0.6 * ui.clamp01(on)
         v.col("body", ui.Box { gap: UI_M }) { mut v =>
@@ -93,7 +93,7 @@ priv fn ui_sounds(m: UiModel, at: UiOpening, t: UiTheme, mut v: ui.View<UiMsg>) 
 priv fn ui_sound(mut v: ui.View<UiMsg>, kind: SoundKind, chosen: bool, t: UiTheme) {
     let label = ui_sound_label(kind)
     let touch = ui_touch(mut v, label, t)
-    let style = v.style(ui.Style { radius: UI_R_OPTION - UI_XS, bg: .Some(touch.tint(t)) })
+    let style = v.style(ui_ringed(touch, t, ui.Style { radius: UI_R_OPTION - UI_XS, bg: .Some(touch.tint(t)) }))
     v.row(label, ui.Box { style, h: .Fixed { pt: 36.0 }, gap: UI_M, align: .Center, pad: ui.Insets.xy(UI_S, 0.0) }) { mut v =>
         ui_icon(mut v, "play", .PlayerPlay, t.muted)
         ui_text(mut v, "name", label, .Fill, if chosen { ui_strong() } else { ui_body() }, t.text)
@@ -129,7 +129,7 @@ priv fn ui_tidy(m: UiModel, at: UiOpening, t: UiTheme, mut v: ui.View<UiMsg>) {
     ui_sheet(mut v, at, "tidy", "Tidying up", "English only", m.error, .None, t, .Tidy(false)) { mut v, room =>
         v.scroll("choices", ui.Box { gap: UI_S, max_h: room }) { mut v =>
             ui_pick_list(mut v, "picks", ui_tidy_offers(m), m, t)
-            ui_text(mut v, "source", "Error rates are Muesli’s test scores, waits timed on an i5 laptop", .Fill, ui_small(), t.muted)
+            ui_text(mut v, "source", "Waits timed on an i5 laptop", .Fill, ui_small(), t.muted)
         }
     }
 }

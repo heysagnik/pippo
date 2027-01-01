@@ -30,7 +30,18 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             m.prune(now_ms)
         },
         .Quit => return .Quit,
-        .Show(overlay) => { m.overlay = overlay },
+        .Show(overlay) => {
+            m.overlay = overlay
+            if overlay == .Listening && m.playing != 0 {
+                m.playing = 0
+                return .StopClip
+            }
+            if overlay != .Hidden {
+                m.flash = ""
+                m.flash_s = 0.0
+            }
+        },
+        .NextLanguage => return ui_next_language(mut m),
         .Level { power, samples } => m.wave.hear(power, samples),
         .Delivered { heard, app } => {
             ui_count_usage(mut m, heard.text, now_ms)
@@ -142,6 +153,16 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             ui_save_settings(mut m)
             return .Configure
         },
+        .ToggleExperiments => { m.experiments_open = !m.experiments_open },
+        .ToggleStages => {
+            m.settings.stages = !m.settings.stages
+            ui_save_settings(mut m)
+        },
+        .ToggleTone => {
+            m.settings.tone_by_app = !m.settings.tone_by_app
+            ui_save_settings(mut m)
+            return .Configure
+        },
         .ToggleLearn => {
             m.settings.learn = !m.settings.learn
             ui_save_settings(mut m)
@@ -159,13 +180,10 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             }
             ui_save_learned(mut m)
             if !added.is_empty() {
-                m.notice = ui_learned_notice(added)
-                m.latest = added
                 ui_save_words(mut m)
                 return .Configure
             }
         },
-        .Unlearn => return ui_unlearn(mut m),
         .SearchWords(text) => { m.words_query = text.clone() },
         .KeepWord(at) => {
             if at < m.words.len() {
@@ -219,6 +237,11 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             m.pause_pick = 0
         },
         .PauseMove(down) => m.move_pick(down),
+        .OtherLanguage(code) => {
+            m.menu = .None
+            m.settings.other_language = code.clone()
+            ui_save_settings(mut m)
+        },
         .SpokenLanguage(code) => {
             m.menu = .None
             m.settings.model_language = code.clone()
@@ -364,6 +387,7 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
                     .Dictation => { m.settings.shortcut = shortcut },
                     .PasteLast => { m.settings.paste_last = shortcut },
                     .UndoLast => { m.settings.undo_last = shortcut },
+                    .Language => { m.settings.language_keys = shortcut },
                 }
                 ui_save_settings(mut m)
             },
@@ -400,6 +424,7 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             }
         },
         .UseLanguage(speech) => {
+            ui_keep_other(mut m, speech.language)
             m.menu = .None
             m.use_builtin()
             m.settings.auto = false
@@ -486,6 +511,21 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
             ui_save_settings(mut m)
             return .Configure
         },
+        .Play(id) => {
+            if id == m.playing {
+                m.paused = !m.paused
+                return .PauseClip(m.paused)
+            }
+            for entry in m.history.entries {
+                if entry.id == id && !entry.clip.is_empty() {
+                    m.playing = id
+                    m.paused = false
+                    return .Play(clip_path(m.folder, entry.clip))
+                }
+            }
+        },
+        .Played => { m.playing = 0 },
+        .Detail(id) => { m.detailed = if m.detailed == id { 0 } else { id } },
         .Rehear(id) => {
             for entry in m.history.entries {
                 if entry.id == id && !entry.clip.is_empty() && m.rehearing == 0 {
@@ -501,6 +541,8 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
                 if entry.id == id && !text.is_empty() {
                     entry.text = text.clone()
                     entry.language = language.clone()
+                    entry.said = ""
+                    entry.tidied = ""
                 }
             }
             if !text.is_empty() {
@@ -514,6 +556,17 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
                 }
             }
         },
+        .Mark(id) => {
+            m.marking = 0
+            m.edit = ui_editing_new(.Try)
+            for entry in m.history.entries {
+                if entry.id == id {
+                    m.marking = id
+                    m.meant = entry.text.clone()
+                }
+            }
+        },
+        .SaveMeant => m.save_meant(now_ms),
         .Delete(id) => {
             m.history.delete(id)
             ui_save_history(mut m)
@@ -528,6 +581,9 @@ pub fn UiModel.update(mut m: UiModel, move msg: UiMsg, now_ms: u64) -> UiEffect 
         .CancelClear => {},
         .OpenSource => return .Open(UI_SOURCE),
         .OpenFolder => return .Open(m.folder.clone()),
+        .Report => {
+            return .Report(report_text(m.machine, m.settings, report_read(m.folder)))
+        },
         .CheckUpdate => {
             if m.updating() {
                 return .None
@@ -582,25 +638,6 @@ priv fn ui_heard_taken(m: UiModel, heard: str) -> bool {
     false
 }
 
-priv fn ui_learned_notice(added: Vec<Correction>) -> str {
-    let first = added[0].written.clone()
-    if added.len() == 1 { "Learned “$first”" } else { "Learned “$first” and ${added.len() - 1} more" }
-}
-
-priv fn ui_unlearn(mut m: UiModel) -> UiEffect needs { std.sys.Fs } {
-    if m.words_locked || m.latest.is_empty() {
-        return .None
-    }
-    for fix in std.mem.replace(mut m.latest, []) {
-        if m.learned.forget(fix.heard, fix.written) {
-            m.words.retain { w => !(learn_same(w.heard.trim(), fix.heard) && w.written.trim() == fix.written) }
-        }
-    }
-    ui_save_learned(mut m)
-    ui_save_words(mut m)
-    .Configure
-}
-
 priv fn ui_count_usage(mut m: UiModel, text: str, now_ms: u64) needs { std.sys.Fs } {
     m.usage.add(usage_day(now_ms, m.utc_offset_minutes), usage_words(text))
     try {
@@ -627,6 +664,31 @@ pub fn ui_save_settings(mut m: UiModel) needs { std.sys.Fs } {
     } catch {
         std.sys.IoError { .. } => { m.error = "Could not save settings.json." },
     }
+}
+
+/// Keeps what was heard, typed and meant, and shows the corrected text.
+priv fn UiModel.save_meant(mut m: UiModel, now_ms: u64) needs { std.sys.Fs } {
+    let meant = m.meant.trim().clone()
+    let failed = false
+    for entry in mut m.history.entries {
+        if entry.id != m.marking || meant.is_empty() || meant == entry.text {
+            continue
+        }
+        let item = Feedback { at_ms: now_ms, said: entry.said.clone(), typed: entry.text.clone(), meant: meant.clone(), language: entry.language.clone(), app: entry.app.clone() }
+        try {
+            feedback_add("${m.folder}/corrections.jsonl", item)?
+            entry.text = meant.clone()
+        } catch {
+            std.sys.IoError { .. } => { failed = true },
+            std.Malformed { .. } => { failed = true },
+        }
+    }
+    if failed {
+        m.error = "Could not save corrections.jsonl."
+        return
+    }
+    m.marking = 0
+    ui_save_history(mut m)
 }
 
 priv fn ui_save_history(mut m: UiModel) needs { std.sys.Fs } {
@@ -668,4 +730,53 @@ priv fn ui_pick_speech(mut m: UiModel, move speech: Speech) -> UiEffect {
     m.error = ""
     m.speech_next = .Some(speech)
     .Configure
+}
+
+priv const UI_FLASH_SECONDS: f32 = 1.4
+
+priv fn ui_keep_other(mut m: UiModel, language: str) {
+    let base = speech_base(language)
+    if base != "en" {
+        m.settings.other_language = base
+    }
+}
+
+/// English, unless English is in use or being detected: then the other language.
+priv fn ui_next_language(mut m: UiModel) -> UiEffect needs { std.sys.Fs } {
+    if speech_engine(m.settings.engine) is .Some(engine) {
+        let next = if m.settings.model_language == "en" { m.settings.other_language.clone() } else { "en" }
+        if engine.speaks(next) {
+            m.flash_s = UI_FLASH_SECONDS
+            m.flash = ui_language_title(m, next)
+            m.settings.model_language = next
+            ui_save_settings(mut m)
+            return .Configure
+        }
+    }
+    let used = m.speech_next.clone() ?? m.settings.speech.clone()
+    let to_other = m.settings.auto || speech_base(used.language) == "en"
+    let wanted = if to_other { m.settings.other_language.clone() } else { "en" }
+    let found: Option<Speech> = .None
+    let fallback: Option<Speech> = .None
+    for choice in speech_choices(m.models, used) {
+        let base = speech_base(choice.language)
+        if base == wanted {
+            found = .Some(choice.clone())
+        } else if to_other && base != "en" && fallback is .None {
+            fallback = .Some(choice.clone())
+        }
+    }
+    if found is .None {
+        found = fallback
+    }
+    m.flash_s = UI_FLASH_SECONDS
+    let .Some(speech) = found else {
+        m.flash = "No other language"
+        return .None
+    }
+    m.flash = speech_language_name(m.models, speech.language)
+    m.use_builtin()
+    m.settings.auto = false
+    ui_keep_other(mut m, speech.language)
+    ui_pick_speech(mut m, move speech)
 }

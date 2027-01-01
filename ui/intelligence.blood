@@ -31,7 +31,7 @@ pub fn ui_spoken_language(mut v: ui.View<UiMsg>, title: str, m: UiModel, t: UiTh
             name = language.name.clone()
         }
     }
-    ui_row(mut v, "spoken", title, if now.is_empty() { "Detected for each dictation" } else { "The one you dictate in" }, t.muted, t) { mut v =>
+    ui_row(mut v, "spoken", title, if now.is_empty() { "Picked for each dictation" } else { "Always this language" }, t.muted, t) { mut v =>
         ui_select(mut v, title, name, m.menu == .SpokenLanguage, t, .Menu(.SpokenLanguage)) { mut v =>
             for language in languages {
                 ui_choice(mut v, "spoken-${language.code}", language.name, language.code == now, t, .SpokenLanguage(language.code.clone()))
@@ -89,4 +89,49 @@ pub fn UiModel.use_polish(mut m: UiModel, at: u64) -> UiEffect needs { std.sys.F
     }
     m.settings.polish_model = models[at].id.clone()
     m.use_cleanup(.Smart)
+}
+
+/// Every language but English that an installed model or the chosen engine hears.
+pub fn ui_other_languages(m: UiModel) -> Vec<str> {
+    let found: Vec<str> = []
+    let heard: Vec<str> = []
+    for choice in speech_choices(m.models, m.settings.speech) {
+        heard.push(speech_base(choice.language))
+    }
+    if speech_engine(m.settings.engine) is .Some(engine) {
+        for language in engine.languages {
+            heard.push(language.code.clone())
+        }
+    }
+    for code in heard {
+        if code != "en" && !found.contains(code) {
+            found.push(code.clone())
+        }
+    }
+    found
+}
+
+pub fn ui_language_title(m: UiModel, code: str) -> str {
+    if speech_engine(m.settings.engine) is .Some(engine) {
+        for language in engine.languages {
+            if language.code == code {
+                return language.name.clone()
+            }
+        }
+    }
+    for choice in speech_choices(m.models, m.settings.speech) {
+        if speech_base(choice.language) == code {
+            return speech_language_name(m.models, choice.language)
+        }
+    }
+    code.clone()
+}
+
+pub fn ui_other_language(mut v: ui.View<UiMsg>, title: str, m: UiModel, t: UiTheme) {
+    let now = m.settings.other_language.clone()
+    ui_select(mut v, title, ui_language_title(m, now), m.menu == .OtherLanguage, t, .Menu(.OtherLanguage)) { mut v =>
+        for code in ui_other_languages(m) {
+            ui_choice(mut v, "other-$code", ui_language_title(m, code), code == now, t, .OtherLanguage(code.clone()))
+        }
+    }
 }

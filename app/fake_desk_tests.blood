@@ -214,6 +214,7 @@ priv fn fake_io(mut d: FakeDesk, call: DeskCall) -> DeskReply {
             }
             .Unit
         },
+        .NextLanguage => .Unit,
         .Delivered { heard, .. } => {
             d.delivered.push(heard.text.clone())
             .Unit

@@ -21,6 +21,45 @@ pub fn usage_day(at_ms: u64, offset_minutes: i64) -> u64 {
 
 pub fn usage_weekday(day: u64) -> u64 { (day + 3) % 7 }
 
+@derive(Copy, Eq, Show)
+pub struct UsageYear {
+    pub number: u64
+    /// The day its 1 January is.
+    pub first: u64
+    pub days: u64
+}
+
+/// The calendar year `day` falls in.
+pub fn usage_year(day: u64) -> UsageYear {
+    let year = UsageYear { number: 1970, first: 0, days: 365 }
+    while day >= year.first + year.days {
+        let next = year.number + 1
+        let leap = next % 4 == 0 && (next % 100 != 0 || next % 400 == 0)
+        year = UsageYear { number: next, first: year.first + year.days, days: if leap { 366 } else { 365 } }
+    }
+    year
+}
+
+@derive(Copy, Eq, Show)
+pub struct UsageDate {
+    /// From 0 for January.
+    pub month: u64
+    pub of_month: u64
+}
+
+pub fn usage_date(day: u64) -> UsageDate {
+    let year = usage_year(day)
+    let february: u64 = if year.days == 366 { 29 } else { 28 }
+    let lengths: Vec<u64> = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    let left = day - year.first
+    let month: u64 = 0
+    while left >= lengths[month] {
+        left -= lengths[month]
+        month += 1
+    }
+    UsageDate { month, of_month: left + 1 }
+}
+
 pub fn usage_words(text: str) -> u64 {
     let count: u64 = 0
     let inside = false

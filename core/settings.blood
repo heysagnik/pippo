@@ -95,6 +95,9 @@ pub struct Settings {
     /// Add to the vocabulary what the user keeps correcting after a paste.
     pub learn: bool = true
     pub undo_last: Shortcut = SHORTCUT_UNDO_LAST
+    pub language_keys: Shortcut = SHORTCUT_LANGUAGE
+    /// The language the shortcut switches to from English: the last other one chosen.
+    pub other_language: str = "hi"
     pub paused_apps: Vec<str> = []
     pub custom_commands: Vec<CommandAlias> = []
     pub appearance: Appearance = .System
@@ -102,6 +105,10 @@ pub struct Settings {
     pub device: Device = .Auto
     pub model_language: str = ""
     pub polish: bool = false
+    /// Rewrite formally in email and work chat, casually in personal chat.
+    pub tone_by_app: bool = false
+    /// Experiment: History shows the words at each step.
+    pub stages: bool = false
     pub polish_model: str = "small"
 }
 
@@ -124,6 +131,10 @@ pub fn Settings.load(path: str) -> Settings needs { std.sys.Fs } {
     if !settings.undo_last.refusal().is_empty() || settings.undo_last == settings.shortcut || settings.undo_last == settings.paste_last {
         let taken = settings.shortcut == SHORTCUT_UNDO_LAST || settings.paste_last == SHORTCUT_UNDO_LAST
         settings.undo_last = if taken { Shortcut { vk: 0 } } else { SHORTCUT_UNDO_LAST }
+    }
+    let others: Vec<Shortcut> = [settings.shortcut, settings.paste_last, settings.undo_last]
+    if !settings.language_keys.refusal().is_empty() || others.contains(settings.language_keys) {
+        settings.language_keys = if others.contains(SHORTCUT_LANGUAGE) { Shortcut { vk: 0 } } else { SHORTCUT_LANGUAGE }
     }
     if !settings.speech.known() {
         settings.speech = Speech {}

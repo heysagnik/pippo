@@ -110,7 +110,8 @@ test "snippets are added and removed, and keep their lines" {
             let app = UiPages { model: pages_model(.Snippets), sent: [] }
             assert pages_click(mut app, "Add snippet", width)
             assert app.model.snippets.items.len() == 2
-            assert pages_click(mut app, "Remove snippet", width)
+            let phrase = app.model.snippets.items[0].phrase.clone()
+            assert pages_click(mut app, "Remove snippet $phrase", width)
             assert app.model.snippets.items.len() == 1
         }
     }
@@ -431,7 +432,8 @@ test "history is listed on its page" {
     provide { std.sys.MemFs } {
         for width in [UI_WINDOW_W, UI_WINDOW_MIN_W] {
             let app = UiPages { model: pages_model(.History), sent: [] }
-            assert pages_click(mut app, "Delete", width)
+            let said = ui_named(app.model.history.entries[0].text)
+            assert pages_click(mut app, "Delete: $said", width)
             assert app.model.history.entries.is_empty()
         }
     }

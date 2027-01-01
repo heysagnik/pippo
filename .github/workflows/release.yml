@@ -57,5 +57,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Inno Setup did not install' }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$($env:GITHUB_REF_NAME.Substring(1))" /Odist installer\pippo.iss
           if ($LASTEXITCODE) { throw 'installer failed' }
-          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist).FullName --verify-tag --generate-notes
+          git fetch --force origin "refs/tags/${env:GITHUB_REF_NAME}:refs/tags/${env:GITHUB_REF_NAME}"
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist).FullName --verify-tag --notes-from-tag
           if ($LASTEXITCODE) { throw 'release failed' }

@@ -1,15 +1,65 @@
 namespace pippo
 
 pub const POLISH_LEAST_WORDS: u64 = 4
-pub const POLISH_MOST_WORDS: u64 = 350
+pub const POLISH_MOST_WORDS: u64 = 1000
+priv const POLISH_PIECE_LEAST: u64 = 100
+priv const POLISH_PIECE_MOST: u64 = 150
 priv const POLISH_FILLERS: str = " um uh erm er ah like so well "
 priv const POLISH_NEGATIONS: str = " not no never none nothing nobody nowhere neither nor without cannot "
 
-priv const POLISH_INSTRUCTIONS: str = "Clean up speech-to-text transcription. Only make changes when there is a clear error. If the text is already correct, output it exactly as-is.\n\nThe user input may include an <APP-CONTEXT> section with focused app, document, URL, selected text, or OCR screen text. Use it only to resolve obvious transcription errors, names, acronyms, and formatting intent. Never copy app context into the output unless the user dictated it.\n\nYou may: fix obvious misspellings, remove filler words (um, uh, like), apply 'scratch that' deletions, and format numbered or bullet lists when dictated.\n\nDo not: paraphrase, reword, add words, remove meaningful words, change the meaning in any way, wrap the output in markdown, code fences, tags, labels, or commentary, or repeat the output more than once. Preserve the speaker's original phrasing."
+priv const POLISH_INSTRUCTION: str = "Clean up this dictation."
+priv const POLISH_SPELLED_LEAST: u64 = 3
+priv const POLISH_HINTS_MOST: u64 = 8
+priv const POLISH_HINT_SHARED: u64 = 3
 
-pub fn polish_prompt(transcript: str) -> str {
+pub fn polish_prompt(hints: str, transcript: str) -> str {
+    let known = if hints.is_empty() { "" } else { "\nWords: ${hints.replace("<|", "< |")}" }
+    polish_asks("$POLISH_INSTRUCTION$known", transcript)
+}
+
+pub fn polish_tone_prompt(tone: Tone, transcript: str) -> str {
+    let instruction = match tone {
+        .Plain => POLISH_INSTRUCTION,
+        .Formal => "Make this dictation formal.",
+        .Casual => "Make this dictation casual.",
+    }
+    polish_asks(instruction, transcript)
+}
+
+priv fn polish_asks(instruction: str, transcript: str) -> str {
     let said = transcript.replace("<|", "< |")
-    "<|im_start|>user\n$POLISH_INSTRUCTIONS\n\n$said<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    "<|im_start|>user\n$instruction\n\n$said<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+}
+
+/// The vocabulary terms worth telling the model about for this draft: all of a
+/// short list, otherwise those that begin like a word in the draft.
+pub fn polish_hints(terms: str, draft: str) -> str {
+    let all: Vec<str> = []
+    for term in terms.split(", ") {
+        if !term.is_empty() {
+            all.push(term.clone())
+        }
+    }
+    if all.len() <= POLISH_HINTS_MOST {
+        return std.text.join(all, ", ")
+    }
+    let said = polish_words(draft)
+    let near: Vec<str> = []
+    for term in all {
+        if near.len() < POLISH_HINTS_MOST && polish_sounds_near(std.text.lower(term), said) {
+            near.push(term.clone())
+        }
+    }
+    std.text.join(near, ", ")
+}
+
+priv fn polish_sounds_near(term: str, said: Vec<str>) -> bool {
+    for word in said {
+        if word.len() >= POLISH_HINT_SHARED && term.len() >= POLISH_HINT_SHARED && word[0..POLISH_HINT_SHARED] == term[0..POLISH_HINT_SHARED] {
+            return true
+        }
+    }
+    false
 }
 
 priv fn polish_words(text: str) -> Vec<str> {
@@ -24,6 +74,24 @@ priv fn polish_words(text: str) -> Vec<str> {
 pub fn polish_suits(draft: str) -> bool {
     let count = polish_words(draft).len()
     count >= POLISH_LEAST_WORDS && count <= POLISH_MOST_WORDS
+}
+
+/// The model is handed long text a few sentences at a time.
+pub fn polish_pieces(draft: str) -> Vec<str> {
+    let pieces: Vec<str> = []
+    let piece: Vec<str> = []
+    for token in draft.split(" ") {
+        piece.push(token.clone())
+        let ended = token.ends_with(".") || token.ends_with("?") || token.ends_with("!")
+        if piece.len() >= POLISH_PIECE_MOST || (ended && piece.len() >= POLISH_PIECE_LEAST) {
+            pieces.push(std.text.join(piece, " "))
+            piece = []
+        }
+    }
+    if !piece.is_empty() {
+        pieces.push(std.text.join(piece, " "))
+    }
+    pieces
 }
 
 priv fn polish_is_number(word: str) -> bool {
@@ -86,18 +154,185 @@ priv fn polish_only_respells(added: Vec<str>, dropped: Vec<str>) -> bool {
     true
 }
 
+priv fn polish_letter(token: str) -> bool {
+    if token.len() != 1 {
+        return false
+    }
+    let byte = token.byte(0)
+    (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
+}
+
+priv fn polish_spell(mut out: Vec<str>, mut letters: Vec<str>, tail: str) {
+    if letters.len() >= POLISH_SPELLED_LEAST {
+        let joined = ""
+        for letter in letters {
+            joined.push(std.text.upper(letter))
+        }
+        joined.push(tail)
+        out.push(joined)
+    } else {
+        for letter in letters {
+            out.push(letter.clone())
+        }
+        if !tail.is_empty() && out.len() > 0 {
+            out[out.len() - 1].push(tail)
+        }
+    }
+    letters = []
+}
+
+pub fn polish_letters(draft: str) -> str {
+    let out: Vec<str> = []
+    let letters: Vec<str> = []
+    for token in draft.split(" ") {
+        let marked = token.ends_with(".") || token.ends_with(",") || token.ends_with("?") || token.ends_with("!")
+        let bare = if marked { token[0..token.len() - 1].clone() } else { token.clone() }
+        if polish_letter(bare) {
+            letters.push(bare.clone())
+            if marked {
+                polish_spell(mut out, mut letters, token[token.len() - 1..token.len()])
+            }
+        } else {
+            polish_spell(mut out, mut letters, "")
+            out.push(token.clone())
+        }
+    }
+    polish_spell(mut out, mut letters, "")
+    std.text.join(out, " ")
+}
+
+priv fn polish_numbers(text: str) -> Vec<str> {
+    let words = words_split(text.replace(",", ""), WordRule { splits_on_punctuation: true })
+    let found: Vec<str> = []
+    let at: u64 = 0
+    while at < words.len() {
+        let end = at
+        while end < words.len() && number_word_is(words[end].lower) {
+            end += 1
+        }
+        if end == at {
+            if polish_is_number(words[at].lower) {
+                found.push(words[at].lower.clone())
+            }
+            at += 1
+            continue
+        }
+        if number_value(words, at, end) is .Some(value) {
+            found.push("$value")
+        } else {
+            for i in at..end {
+                found.push(if number_word_value(words[i].lower) is .Some(value) { "$value" } else { words[i].lower.clone() })
+            }
+        }
+        at = end
+    }
+    found
+}
+
+priv fn polish_corrects(draft: str) -> bool {
+    let words = words_split(draft, WordRule { joins_apostrophes: true, splits_on_punctuation: true })
+    for at in 0..words.len() {
+        if repair_cue(words, at).end > at {
+            return true
+        }
+    }
+    false
+}
+
+priv fn polish_plain(words: Vec<str>) -> Vec<str> {
+    polish_kept(words) { w => !polish_is_number(w) }
+}
+
+priv fn polish_keeps_numbers(draft: str, written: str, corrected: bool) -> bool {
+    let before = polish_numbers(draft)
+    let after = polish_numbers(written)
+    polish_unknown(after, before).is_empty() && (corrected || polish_unknown(before, after).is_empty())
+}
+
+priv fn polish_keeps_negations(before: Vec<str>, after: Vec<str>, corrected: bool) -> bool {
+    let hard_before = polish_kept(before) { w => polish_is_negation(w) && w != "no" }
+    let hard_after = polish_kept(after) { w => polish_is_negation(w) && w != "no" }
+    let noes_before = polish_kept(before) { w => w == "no" }
+    let noes_after = polish_kept(after) { w => w == "no" }
+    hard_before == hard_after && polish_unknown(noes_after, noes_before).is_empty() && (corrected || noes_before == noes_after)
+}
+
+/// `words` with each pair that was written as one word joined, as "postgre sql".
+priv fn polish_joined(words: Vec<str>, written: Vec<str>) -> Vec<str> {
+    let found: Vec<str> = []
+    let at: u64 = 0
+    while at < words.len() {
+        if at + 1 < words.len() {
+            let both = "${words[at]}${words[at + 1]}"
+            if polish_has(written, both) && !polish_has(words, both) {
+                found.push(both)
+                at += 2
+                continue
+            }
+        }
+        found.push(words[at].clone())
+        at += 1
+    }
+    found
+}
+
+priv fn polish_has(words: Vec<str>, word: str) -> bool {
+    for other in words {
+        if other == word {
+            return true
+        }
+    }
+    false
+}
+
 pub fn polish_accepts(draft: str, written: str) -> bool {
+    let after = polish_words(written)
+    let before = polish_joined(polish_words(draft), after)
+    if after.is_empty() || written.contains("<|") || written.contains("<think") {
+        return false
+    }
+    let corrected = polish_corrects(draft)
+    let allowed = std.num.max<u64>(before.len() / 10, 1)
+    let lost = polish_unknown(polish_kept(polish_plain(before)) { w => !words_list_has(POLISH_FILLERS, w) }, after)
+    let added = polish_unknown(polish_plain(after), before)
+    let most_lost = if corrected { before.len() / 2 } else { before.len() / 3 }
+    added.len() <= allowed
+        && polish_only_respells(added, polish_unknown(before, after))
+        && lost.len() <= most_lost
+        && polish_keeps_numbers(draft, written, corrected)
+        && polish_keeps_negations(before, after, corrected)
+}
+
+/// Names: words written with a capital inside a sentence.
+priv fn polish_names(draft: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let opening = true
+    for token in draft.split(" ") {
+        let bare = polish_words(token)
+        let first: u8 = if token.is_empty() { 0 } else { token.byte(0) }
+        if !opening && first >= 'A' && first <= 'Z' && bare.len() > 0 && bare[0] != "i" && !bare[0].starts_with("i'") {
+            names.push(bare[0].clone())
+        }
+        opening = token.ends_with(".") || token.ends_with("?") || token.ends_with("!")
+    }
+    names
+}
+
+/// A rewrite in another tone may reword, but must keep every number, name and
+/// refusal, and may not grow into saying more than was said.
+pub fn tone_accepts(draft: str, written: str) -> bool {
     let before = polish_words(draft)
     let after = polish_words(written)
     if after.is_empty() || written.contains("<|") || written.contains("<think") {
         return false
     }
-    let allowed = std.num.max<u64>(before.len() / 10, 1)
-    let lost = polish_unknown(polish_kept(before) { w => !words_list_has(POLISH_FILLERS, w) }, after)
-    let added = polish_unknown(after, before)
-    added.len() <= allowed
-        && polish_only_respells(added, polish_unknown(before, after))
-        && lost.len() * 3 <= before.len()
-        && polish_kept(before) { w => polish_is_number(w) } == polish_kept(after) { w => polish_is_number(w) }
-        && polish_kept(before) { w => polish_is_negation(w) } == polish_kept(after) { w => polish_is_negation(w) }
+    let corrected = polish_corrects(draft)
+    let refusals_before = polish_kept(before) { w => polish_is_negation(w) }
+    let refusals_after = polish_kept(after) { w => polish_is_negation(w) }
+    after.len() <= before.len() * 3 / 2 + 3
+        && after.len() * 2 >= before.len()
+        && polish_keeps_numbers(draft, written, corrected)
+        && (corrected || refusals_before.len() <= refusals_after.len())
+        && (corrected || polish_unknown(polish_names(draft), after).is_empty())
 }
+

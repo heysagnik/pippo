@@ -64,7 +64,7 @@ priv fn ui_snippet_phrase(mut v: ui.View<UiMsg>, at: u64, phrase: str, t: UiThem
         ui_text(mut v, "label", "You say", .Fill, ui_small(), t.muted)
         ui_inline_row(mut v, "line") { mut v =>
             ui_field(mut v, "field", "my email", phrase, t) { move text => .SnippetPhrase { at, text } }
-            ui_icon_button(mut v, "remove", .Trash, "Remove snippet", t, .RemoveSnippet(at))
+            ui_icon_button(mut v, "remove", .Trash, "Remove snippet $phrase", t, .RemoveSnippet(at))
         }
     }
 }

@@ -19,6 +19,8 @@ pub enum UiSetting {
     Login
     PasteKeys
     UndoKeys
+    LanguageKeys
+    OtherLanguage
     Behavior
     PauseApps
     Input
@@ -46,6 +48,9 @@ pub enum UiSetting {
     Updates
     Source
     DataFolder
+    Report
+    /// The accordion of experiments.
+    Experiments
     Credits
 }
 
@@ -70,13 +75,13 @@ pub fn ui_page_name(page: UiPage) -> str {
 
 pub fn ui_page_about(page: UiPage) -> str {
     match page {
-        .Home => "Hold the key, talk, and let go.",
-        .Dictionary => "Names and words pippo should spell your way.",
-        .Snippets => "Say a short phrase, and pippo types your saved text.",
-        .Commands => "Say punctuation, new lines and fixes. English only.",
-        .Intelligence => "The models that hear you and tidy your text. All run on this computer.",
-        .History => "What you said, kept on this computer only.",
-        .Settings => "How pippo looks, sounds and behaves.",
+        .Home => "Your dictation key and language.",
+        .Dictionary => "Add names and words that pippo gets wrong.",
+        .Snippets => "Say a short phrase to type a longer saved text.",
+        .Commands => "Words that add punctuation or fix mistakes. English only.",
+        .Intelligence => "Speech and tidy-up models. They run on this PC.",
+        .History => "Past dictations, stored only on this PC.",
+        .Settings => "Sound, microphone, shortcuts and updates.",
     }
 }
 
@@ -104,8 +109,8 @@ priv fn ui_settings_groups(m: UiModel) -> Vec<UiGroup> {
     let groups: Vec<UiGroup> = [
         ui_group("Sound and screen", [.Appearance, .Indicator, .Sounds, .OtherAudio]),
         ui_group("Microphone", [.Input, .Bluetooth, .MicReady]),
-        ui_group("Shortcuts", [.PasteKeys, .UndoKeys, .PauseApps]),
-        ui_group("Startup", [.Login]),
+        ui_group("Shortcuts", [.PasteKeys, .UndoKeys, .LanguageKeys, .OtherLanguage, .PauseApps]),
+        ui_group("Advanced", [.Login, .Report, .Experiments]),
     ]
     let about: Vec<UiSetting> = [.Pippo, .Updates, .Source, .DataFolder, .Credits]
     if m.offered is .Some(_) {
@@ -139,48 +144,52 @@ priv fn ui_applies(setting: UiSetting, m: UiModel) -> bool {
 /// A setting's title, and the line under it.
 priv fn ui_setting_words(setting: UiSetting, m: UiModel) -> (str, str) {
     match setting {
-        .Listening => if m.listening { ui_mode_words(m.settings.mode) } else { ("Paused", "The keys do nothing until you resume") },
-        .Login => ("Open at login", "Starts in the tray, without this window"),
-        .PasteKeys => ("Paste the last dictation", "Types it again, wherever the cursor is"),
-        .UndoKeys => ("Undo the last paste", "Removes what pippo just typed"),
-        .PauseApps => ("Turn off in these apps", "Shortcuts do nothing while you use these apps"),
-        .Behavior => ("Shortcut behavior", "Esc drops a hands-free recording"),
-        .Input => ("Input", "The microphone to listen with"),
-        .Bluetooth => ("Avoid Bluetooth mics", "Headsets sound worse while their mic is on"),
-        .MicReady => ("Keep the mic ready", "Starts instantly, but Windows always shows the mic in use"),
-        .Language => ("Language", if m.settings.auto { "Detected for each dictation" } else { "The one you dictate in" }),
+        .Listening => if m.listening { ui_mode_words(m.settings.mode) } else { ("Paused", "Your dictation key is off until you resume") },
+        .Login => ("Open at login", "Starts hidden in the system tray"),
+        .PasteKeys => ("Paste the last dictation", "Types your latest dictation at the cursor"),
+        .UndoKeys => ("Undo the last paste", "Deletes the text pippo just typed"),
+        .LanguageKeys => ("Switch language", "Toggles between English and your other language"),
+        .OtherLanguage => ("Other language", "What the shortcut switches to from English"),
+        .PauseApps => ("Turn off in these apps", "pippo ignores its shortcuts in these apps"),
+        .Behavior => ("Shortcut behavior", "Press Esc to cancel a hands-free recording"),
+        .Input => ("Input", "Which microphone pippo uses"),
+        .Bluetooth => ("Avoid Bluetooth mics", "A headset sounds worse while its mic is on"),
+        .MicReady => ("Keep the mic ready", "Starts faster. Windows then shows the mic as in use all the time."),
+        .Language => ("Language", if m.settings.auto { "Picked for each dictation" } else { "Always this language" }),
         .SpeechModel => ("Speech model", ""),
         .Packs => ("Language packs", ""),
         .Device => ("Runs on", ""),
         .Cleanup => ("Tidying up", ""),
-        .Appearance => ("Appearance", "Light, dark, or the same as Windows"),
-        .Romanize => ("Write ${speech_language_name(m.models, m.romanizing())} in English letters", "The way you would type it in a chat"),
-        .RomanizeBengali => ("Write Bengali in English letters", "The way you would type it in a chat"),
-        .Letters => (ui_letters_title(m), "The way you would type it in a chat"),
-        .Learn => ("Learn from my corrections", "Watches your corrections briefly after each dictation; clear spelling fixes join your dictionary at once, others the second time"),
-        .Lowercase => ("All lowercase", "Types without capitals"),
-        .FinalPeriod => ("Drop the final period", "For chats and search boxes"),
-        .Indicator => ("Indicator", "Shows your voice over other apps"),
-        .Sounds => ("Sounds", "Mark where dictation starts and stops"),
-        .OtherAudio => ("Other audio", "Music and calls while you dictate"),
-        .Retention => ("Keep for", if m.settings.history == .Off { "New dictations are not kept" } else { "Older ones are deleted" }),
-        .Recordings => ("Keep recordings", "To transcribe again, deleted with the text"),
-        .ClearHistory => ("Clear history", "Deletes every dictation and recording"),
-        .Pippo => ("pippo", "Types what you say into any app. Speech is recognized on this computer and never sent anywhere."),
+        .Appearance => ("Appearance", "Light, dark or match Windows"),
+        .Romanize => ("Write ${speech_language_name(m.models, m.romanizing())} in English letters", "Like you would type it in a chat"),
+        .RomanizeBengali => ("Write Bengali in English letters", "Like you would type it in a chat"),
+        .Letters => (ui_letters_title(m), "Like you would type it in a chat"),
+        .Learn => ("Learn from my corrections", "When you fix a spelling after dictating, pippo adds the word to your dictionary"),
+        .Lowercase => ("All lowercase", "No capital letters"),
+        .FinalPeriod => ("Drop the final period", "Leaves off the full stop at the end"),
+        .Indicator => ("Indicator", "A small waveform while you record"),
+        .Sounds => ("Sounds", "Plays when recording starts and stops"),
+        .OtherAudio => ("Other audio", "What happens to music and calls while you speak"),
+        .Retention => ("Keep for", if m.settings.history == .Off { "Nothing is being saved" } else { "Older dictations are deleted" }),
+        .Recordings => ("Keep recordings", "Lets you replay a dictation or transcribe it again"),
+        .ClearHistory => ("Clear history", "Deletes all dictations and recordings"),
+        .Pippo => ("pippo", "Speak, and pippo types it. Your audio stays on this PC."),
         .Updates => ui_update_words(m),
         .Source => ("Source code", UI_SOURCE[8..].clone()),
         .DataFolder => ("Data folder", m.folder.clone()),
-        .Credits => ("Credits", "The licences are in THIRD_PARTY_NOTICES.md, with the source code"),
+        .Experiments => ("Experimental features", "Unfinished features that can make mistakes"),
+        .Report => ("Report a problem", "Opens a GitHub issue with recent activity and errors filled in. What you said is not included."),
+        .Credits => ("Credits", "Licences are listed in THIRD_PARTY_NOTICES.md"),
     }
 }
 
 /// What the dictation keys do.
 priv fn ui_mode_words(mode: ShortcutMode) -> (str, str) {
     match mode {
-        .HoldOrDoubleTap => ("Hold to talk", "Let go and pippo types it, in any app. Double-tap to go hands-free."),
-        .Hold => ("Hold to talk", "Let go and pippo types it, in any app"),
-        .Tap => ("Tap to talk", "Tap again and pippo types it, in any app"),
-        .DoubleTap => ("Double-tap to talk", "Tap again and pippo types it, in any app"),
+        .HoldOrDoubleTap => ("Hold to talk", "Hold the key, speak and release. Double-tap to keep recording."),
+        .Hold => ("Hold to talk", "Hold the key, speak and release"),
+        .Tap => ("Tap to talk", "Tap to start, tap again to stop"),
+        .DoubleTap => ("Double-tap to talk", "Double-tap to start, tap once to stop"),
     }
 }
 
@@ -221,6 +230,8 @@ pub fn ui_setting(mut v: ui.View<UiMsg>, setting: UiSetting, m: UiModel, t: UiTh
         .Login => ui_switch_row(mut v, key, title, about, m.login, t, .ToggleLogin),
         .PasteKeys => ui_shortcut_row(mut v, key, title, about, .PasteLast, s.paste_last, m, t),
         .UndoKeys => ui_shortcut_row(mut v, key, title, about, .UndoLast, s.undo_last, m, t),
+        .LanguageKeys => ui_shortcut_row(mut v, key, title, about, .Language, s.language_keys, m, t),
+        .OtherLanguage => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_other_language(mut v, title, m, t) },
         .PauseApps => ui_paused_apps(mut v, title, about, m, t),
         .Behavior => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_behavior(m, t, mut v) },
         .Input => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_microphones(m, t, mut v) },
@@ -266,8 +277,10 @@ pub fn ui_setting(mut v: ui.View<UiMsg>, setting: UiSetting, m: UiModel, t: UiTh
         },
         .Pippo => ui_pippo(mut v, about, m, t),
         .Updates => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_update_actions(m, t, mut v) },
-        .Source => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_button(mut v, "open", "Open", t, t.text, .OpenSource) },
-        .DataFolder => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_button(mut v, "open", "Open", t, t.text, .OpenFolder) },
+        .Source => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_button(mut v, "open", "View code", t, t.text, .OpenSource) },
+        .DataFolder => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_button(mut v, "open", "Open folder", t, t.text, .OpenFolder) },
+        .Experiments => ui_experiments(mut v, key, title, about, m, t),
+        .Report => ui_row(mut v, key, title, about, t.muted, t) { mut v => ui_button(mut v, "report", "Report", t, t.text, .Report) },
         .Credits => ui_under_row(mut v, key, title, about, t) { mut v => ui_credits(mut v, t) },
     }
 }
@@ -321,7 +334,7 @@ priv fn ui_pippo(mut v: ui.View<UiMsg>, about: str, m: UiModel, t: UiTheme) {
 }
 
 priv fn ui_update_words(m: UiModel) -> (str, str) {
-    let .Some(state) = m.release else { return ("Updates", "Looks for a newer version on GitHub once a day") }
+    let .Some(state) = m.release else { return ("Updates", "Checks GitHub once a day") }
     let version = if m.offered is .Some(update) { update.version.clone() } else { "" }
     match state {
         .Checking => ("Checking for updates…", "Asking GitHub"),
@@ -369,7 +382,6 @@ priv fn ui_credits(mut v: ui.View<UiMsg>, t: UiTheme) {
         UiCredit { name: "Cohere", part: "Transcribe 2 Nano", licence: "Apache 2.0" },
         UiCredit { name: "Moondream", part: "Parakeet Ultra, from NVIDIA", licence: "CC BY 4.0" },
         UiCredit { name: "llama.cpp", part: "Cleanup and Cohere", licence: "MIT" },
-        UiCredit { name: "Muesli", part: "Cleanup models", licence: "Apache 2.0" },
     ]
     v.col("credits", ui.Box { gap: UI_XS }) { mut v =>
         for credit in credits {
@@ -388,7 +400,7 @@ priv fn ui_places(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
     v.row("places", ui.Box { w: if t.narrow() { .Fill } else { .Hug }, gap: UI_S }) { mut v =>
         for place in places {
             let label = match place { .Top => "Top", .Bottom => "Bottom", .Off => "Off" }
-            ui_tile(mut v, label, if t.narrow() { .Fill } else { .Fixed { pt: 96.0 } }, place == m.settings.place, t, .UsePlace(place)) { mut v =>
+            ui_tile(mut v, "Indicator: $label", if t.narrow() { .Fill } else { .Fixed { pt: 96.0 } }, place == m.settings.place, t, .UsePlace(place)) { mut v =>
                 v.col("tile", ui.Box { gap: UI_S, align: .Center, pad: ui.Insets { left: UI_S, top: UI_M, right: UI_S, bottom: UI_S } }) { mut v =>
                     let screen = v.style(ui.Style { bg: .Some(t.base), radius: 6.0, border_w: 1.0, border: .Some(t.border) })
                     v.col("screen", ui.Box { style: screen, w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 40.0 }, align: .Center, justify: if place == .Top { .Start } else { .End }, pad: ui.Insets.all(6.0) }) { mut v =>
@@ -568,6 +580,28 @@ priv fn ui_language(m: UiModel, t: UiTheme, mut v: ui.View<UiMsg>) {
                         ui_choice(mut v, language.code, language.name, !auto && speech == now, t, .UseLanguage(speech.clone()))
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A row that opens onto one switch for each experiment.
+priv fn ui_experiments(mut v: ui.View<UiMsg>, key: str, title: str, about: str, m: UiModel, t: UiTheme) {
+    let shown = ui.clamp01(v.spring("experiments-open", if m.experiments_open { 1.0 } else { 0.0 }, motion.SWIFT))
+    v.col(key, ui.Box {}) { mut v =>
+        let touch = ui_touch(mut v, "head", t)
+        let head = v.style(ui_ringed(touch, t, ui.Style { radius: UI_R }))
+        v.col("head", ui.Box { style: head }) { mut v =>
+            ui_row(mut v, "title", title, about, t.muted, t) { mut v => ui_chevron(mut v, "chevron", shown, t.muted) }
+            v.on_click(.ToggleExperiments)
+            v.describe_label("$title, ${if m.experiments_open { "open" } else { "closed" }}")
+        }
+        if m.experiments_open {
+            v.col("list", ui.Box { pad: ui.Insets { left: UI_L, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let tone = if m.settings.polish { "Formal for email and Slack, casual for chats. Formal can add words you did not say." } else { "Formal for email and Slack, casual for chats. Turn on Smart tidy to use it." }
+                ui_switch_row(mut v, "stages", "Show each step in History", "Shows what was heard and what Smart tidy changed", m.settings.stages, t, .ToggleStages)
+                ui_hline(mut v, "rule", t.line)
+                ui_switch_row(mut v, "tone", "Match tone to the app", tone, m.settings.tone_by_app, t, .ToggleTone)
             }
         }
     }

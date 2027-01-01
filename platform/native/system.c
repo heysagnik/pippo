@@ -162,8 +162,8 @@ void pippo_host_alert(const uint8_t *utf8, size_t len) {
 }
 
 uint32_t pippo_host_open(const uint8_t *utf8, size_t len) {
-    wchar_t target[1024];
-    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)utf8, (int)len, target, 1023);
+    wchar_t target[8192];
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)utf8, (int)len, target, 8191);
     if (n == 0) return 0;
     target[n] = 0;
     return (INT_PTR)ShellExecuteW(NULL, L"open", target, NULL, NULL, SW_SHOWNORMAL) > 32;

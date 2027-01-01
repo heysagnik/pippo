@@ -18,6 +18,7 @@ pub enum ShortcutSlot {
     Dictation
     PasteLast
     UndoLast
+    Language
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -33,6 +34,8 @@ pub struct Shortcut {
 
 /// Pastes the last dictation once more.
 pub const SHORTCUT_PASTE_LAST: Shortcut = Shortcut { vk: 0x56, ctrl: true, alt: true }
+/// Switches between English and the other language.
+pub const SHORTCUT_LANGUAGE: Shortcut = Shortcut { vk: 0x4C, ctrl: true, alt: true }
 pub const SHORTCUT_UNDO_LAST: Shortcut = Shortcut { vk: 0x5A, ctrl: true, alt: true }
 
 /// What to print on the keycaps.

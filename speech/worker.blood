@@ -13,6 +13,7 @@ pub struct AsrConfig {
     pub choices: Vec<Speech>
     /// Save each clip that has speech in it.
     pub keep_clips: bool
+    pub tone_by_app: bool = false
     pub engines: Engines = Engines {}
 }
 
@@ -24,10 +25,12 @@ pub struct AsrAgain {
 
 /// How long a new choice of model may wait while no job comes.
 priv const ASR_IDLE_NS: u64 = 100000000
+priv const ASR_USUAL_BEAM: u32 = 0
+priv const ASR_GREEDY_BEAM: u32 = 1
 
-/// Idle turns, about half a minute, before the models are let go. Holding the key
+/// Idle turns, about five minutes, before the models are let go. Holding the key
 /// brings them back while the user is still speaking.
-priv const ASR_REST_TURNS: u64 = 300
+priv const ASR_REST_TURNS: u64 = 3000
 
 /// The transcription thread's state. One recognizer is loaded at a time: each takes
 /// about 50 MB, and 0.15 s to load.
@@ -40,6 +43,7 @@ priv struct AsrBench {
     current: Speech
     choices: Vec<Speech>
     keep_clips: bool = false
+    tone_by_app: bool = false
     terms: str = ""
     lists: OutputLists
     processing: Processing = Processing {}
@@ -70,6 +74,7 @@ priv fn AsrBench.configure(mut b: AsrBench, config: AsrConfig) -> bool needs { N
     b.lists = OutputLists { vocabulary: Vocabulary.parse(config.vocabulary), aliases: config.aliases.clone(), snippets: config.snippets.clone() }
     b.processing = config.processing
     b.keep_clips = config.keep_clips
+    b.tone_by_app = config.tone_by_app
     engines_change(mut b.engines, config.engines)
     engines_warm(b.folder, b.engines)
     b.choices = config.choices.clone()
@@ -112,16 +117,43 @@ priv fn AsrBench.rest(mut b: AsrBench) needs { NativeHost, Tinyasr, Tinylid } {
     b.lid = .None
 }
 
-/// Transcribes a clip in the language it is in, or the one the user chose.
-priv fn AsrBench.written(mut b: AsrBench, language: str, text: str) -> Heard needs { NativeHost, std.sys.Clock } {
-    let draft = output_draft(b.processing, language, b.lists, text)
-    if language == "en" && !b.engines.polish.is_empty() && output_leaves_alone(b.lists, draft) && polish_suits(draft) {
-        let better = engines_polish(b.folder, b.engines, draft)
-        if polish_accepts(draft, better) {
-            draft = better
+/// One piece as the model rewrote it: in the tone asked for, else tidied, else as it was.
+priv fn AsrBench.polished(mut b: AsrBench, piece: str, tone: Tone) -> str needs { NativeHost, std.sys.Clock, std.sys.Fs } {
+    if tone != .Plain {
+        let toned = engines_polish(b.folder, b.engines, polish_tone_prompt(tone, piece))
+        if tone_accepts(piece, toned) {
+            return toned
         }
     }
-    output_finish(b.processing, language, b.lists, draft)
+    let better = engines_polish(b.folder, b.engines, polish_prompt(polish_hints(b.terms, piece), piece))
+    if better.is_empty() {
+        report_note(b.folder, "Smart tidy did not answer.")
+    }
+    if polish_accepts(piece, better) { better } else { piece.clone() }
+}
+
+priv fn AsrBench.tone(b: AsrBench, job: AsrJob) -> Tone {
+    if b.tone_by_app { tone_for(job.app, job.title) } else { .Plain }
+}
+
+/// Transcribes a clip in the language it is in, or the one the user chose.
+priv fn AsrBench.written(mut b: AsrBench, language: str, text: str, tone: Tone) -> Heard needs { NativeHost, std.sys.Clock, std.sys.Fs } {
+    let raw = text.trim().clone()
+    let draft = output_draft(b.processing, language, b.lists, text)
+    let tidied = ""
+    if language == "en" && !b.engines.polish.is_empty() && output_leaves_alone(b.lists, draft) && polish_suits(draft) {
+        draft = polish_letters(draft)
+        let done: Vec<str> = []
+        for piece in polish_pieces(draft) {
+            done.push(b.polished(piece, tone))
+        }
+        draft = b.processing.styled(std.text.join(done, " "))
+        tidied = draft.clone()
+    }
+    let heard = output_finish(b.processing, language, b.lists, draft)
+    heard.said = raw
+    heard.tidied = tidied
+    heard
 }
 
 priv fn AsrBench.answer_model(mut b: AsrBench, job: AsrJob) -> Option<AsrDone> needs { NativeHost, Tinylid, std.sys.Fs, std.sys.Clock } {
@@ -139,12 +171,25 @@ priv fn AsrBench.answer_model(mut b: AsrBench, job: AsrJob) -> Option<AsrDone> n
         b.engines.gpu = false
         found = engines_hear(b.folder, b.engines, job.audio)
     }
+    if found is .None {
+        report_note(b.folder, "The downloaded speech engine did not answer, so the built-in one was used.")
+    }
     let text = found?
-    let heard = b.written(language, text)
+    let heard = b.written(language, text, b.tone(job))
     .Some(AsrDone { job: job.job, ok: true, heard })
 }
 
-priv fn AsrBench.answer(mut b: AsrBench, job: AsrJob) -> AsrDone needs { NativeHost, Tinyasr, Tinylid, std.sys.Fs, std.sys.Clock } {
+priv fn AsrBench.answer(mut b: AsrBench, recorded: AsrJob) -> AsrDone needs { NativeHost, Tinyasr, Tinylid, std.sys.Fs, std.sys.Clock } {
+    let seconds = recorded.audio.len() / 16000
+    let from = NativeHost.now_ms()
+    let done = b.transcribed(recorded)
+    let took = NativeHost.now_ms() - from
+    report_note(b.folder, report_dictation(ui_unix_ms(), seconds, took, done.ok, done.heard.language, done.heard.text, !done.heard.tidied.is_empty()))
+    done
+}
+
+priv fn AsrBench.transcribed(mut b: AsrBench, recorded: AsrJob) -> AsrDone needs { NativeHost, Tinyasr, Tinylid, std.sys.Fs, std.sys.Clock } {
+    let job = AsrJob { job: recorded.job, audio: short_clip_boosted(recorded.audio), app: recorded.app.clone(), title: recorded.title.clone() }
     if b.answer_model(job) is .Some(done) {
         return done
     }
@@ -154,9 +199,12 @@ priv fn AsrBench.answer(mut b: AsrBench, job: AsrJob) -> AsrDone needs { NativeH
         speech = b.current.clone()
         found = b.get(speech.model)
     }
+    if found is .None {
+        report_note(b.folder, "The speech model ${speech.model} did not load.")
+    }
     let .Some(model) = found else { return AsrDone { job: job.job, ok: false, heard: Heard { text: "" } } }
     let done = asr_transcribe_retrying(model, speech.language, b.terms, job)
-    done.heard = b.written(speech.language, done.heard.text)
+    done.heard = b.written(speech.language, done.heard.text, b.tone(job))
     if !b.choices.is_empty() && (!done.heard.text.is_empty() || !done.heard.amends.is_empty()) {
         // An unclear clip is most likely in the language of the one before it.
         b.current = speech
@@ -216,12 +264,15 @@ pub fn asr_worker(folder: str, speech: Speech, configs: std.sync.Channel<AsrConf
 }
 
 priv fn asr_transcribe_retrying(model: AsrModel, language: str, terms: str, job: AsrJob) -> AsrDone needs { Tinyasr } {
-    let done = asr_transcribe(model, language, terms, job)
+    let done = asr_transcribe(model, language, terms, job, ASR_USUAL_BEAM)
     if !done.ok || !done.heard.text.trim().is_empty() {
         return done
     }
     if short_clip_trimmed(job.audio) is .Some(audio) {
-        return asr_transcribe(model, language, terms, AsrJob { job: job.job, audio: audio.clone() })
+        let trimmed = asr_transcribe(model, language, terms, AsrJob { job: job.job, audio: audio.clone() }, ASR_USUAL_BEAM)
+        if !trimmed.ok || !trimmed.heard.text.trim().is_empty() {
+            return trimmed
+        }
     }
-    done
+    asr_transcribe(model, language, terms, job, ASR_GREEDY_BEAM)
 }

@@ -307,3 +307,34 @@ void pippo_host_quiet(uint32_t mode, uint32_t percent) {
     InterlockedExchange(&wanted, want);
     SetEvent(wake);
 }
+
+static int clip_mode(void) {
+    wchar_t mode[32];
+    if (mciSendStringW(L"status clip mode", mode, 32, NULL) != 0) return 0;
+    if (lstrcmpW(mode, L"playing") == 0) return 1;
+    return lstrcmpW(mode, L"paused") == 0 ? 2 : 0;
+}
+
+void pippo_host_clip_stop(void) { mciSendStringW(L"close clip", NULL, 0, NULL); }
+
+uint32_t pippo_host_clip_state(void) {
+    int mode = clip_mode();
+    if (!mode) pippo_host_clip_stop();
+    return (uint32_t)mode;
+}
+
+void pippo_host_clip_pause(uint32_t paused) {
+    mciSendStringW(paused ? L"pause clip" : L"resume clip", NULL, 0, NULL);
+}
+
+void pippo_host_clip_play(const uint8_t *utf8, size_t len) {
+    wchar_t path[1024], command[1100];
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)utf8, (int)len, path, 1023);
+    if (n <= 0) return;
+    path[n] = 0;
+    for (wchar_t *c = path; *c; c++)
+        if (*c == L'/') *c = L'\\';
+    pippo_host_clip_stop();
+    wsprintfW(command, L"open \"%.1000s\" type waveaudio alias clip", path);
+    if (mciSendStringW(command, NULL, 0, NULL) == 0) mciSendStringW(L"play clip", NULL, 0, NULL);
+}

@@ -148,7 +148,7 @@ priv fn ui_pause_suggestions(mut v: ui.View<UiMsg>, m: UiModel, t: UiTheme) {
 
 priv fn ui_pause_choice(mut v: ui.View<UiMsg>, m: UiModel, exe: str, label: str, picked: bool, t: UiTheme) {
     let touch = ui_touch(mut v, exe, t)
-    let style = v.style(ui.Style { radius: UI_R - UI_XS, bg: .Some(if picked { t.lit } else { touch.tint(t) }) })
+    let style = v.style(ui_ringed(touch, t, ui.Style { radius: UI_R - UI_XS, bg: .Some(if picked { t.lit } else { touch.tint(t) }) }))
     v.row(exe, ui.Box { style, h: .Fixed { pt: UI_CONTROL + UI_XS }, gap: UI_S, align: .Center, pad: ui.Insets.xy(UI_S, 0.0) }) { mut v =>
         ui_app_icon(mut v, m.apps, exe, t)
         ui_text(mut v, "name", label, .Fill, ui_body(), t.text)

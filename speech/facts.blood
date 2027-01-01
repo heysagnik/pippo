@@ -39,8 +39,7 @@ pub fn facts_wait_model(id: Engine, gpu: bool) -> u64 {
     }
 }
 
-pub fn facts_wait_polish(id: str) -> u64 { if id == "small" { 2150 } else { 3600 } }
+pub fn facts_wait_polish() -> u64 { 2150 }
 
-pub fn facts_memory_polish(id: str) -> str { if id == "small" { "770 MB" } else { "1.5 GB" } }
+pub fn facts_memory_polish() -> str { "770 MB" }
 
-pub fn facts_polish_wrong(id: str) -> u64 { if id == "small" { 21 } else { 11 } }

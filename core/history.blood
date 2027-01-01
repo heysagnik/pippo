@@ -14,6 +14,10 @@ pub struct HistoryEntry {
     pub language: str = ""
     /// The kept recording's file name.
     pub clip: str = ""
+    /// The words as the speech model gave them.
+    pub said: str = ""
+    /// What Smart tidy made of it; empty when it did not run.
+    pub tidied: str = ""
 }
 
 @derive(std.Json)
@@ -64,7 +68,7 @@ pub fn History.save(mut h: History, path: str) needs { std.sys.Fs } fails { std.
 }
 
 pub fn History.add(mut h: History, at_ms: u64, heard: Heard, app: str, keep: Retention) {
-    h.entries.push(HistoryEntry { id: h.next_id, at_ms, text: heard.text.clone(), app: app.clone(), language: heard.language.clone(), clip: heard.clip.clone() })
+    h.entries.push(HistoryEntry { id: h.next_id, at_ms, text: heard.text.clone(), app: app.clone(), language: heard.language.clone(), clip: heard.clip.clone(), said: heard.said.clone(), tidied: heard.tidied.clone() })
     h.next_id += 1
     h.prune(at_ms, keep)
 }
